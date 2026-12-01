@@ -12,8 +12,8 @@
 
 请在 [GitHub Releases](https://github.com/suibianqwe/Ehviewer_OHOS/releases) 下载最新的未签名 HAP，可使用 [小白调试助手](https://github.com/likuai2010/auto-installer) 安装。
 
-- 当前版本 `0.7.6`
-- 安装包 [`EhViewer_OHOS_0.7.6.hap`](https://github.com/suibianqwe/Ehviewer_OHOS/releases/download/v0.7.6/EhViewer_OHOS_0.7.6.hap)
+- 当前版本 `0.7.7`
+- 安装包 [`EhViewer_OHOS_0.7.7.hap`](https://github.com/suibianqwe/Ehviewer_OHOS/releases/download/v0.7.7/EhViewer_OHOS_0.7.7.hap)
 - 目标 API：`26.0.0`
 - 兼容 API：`6.0.0(20)`
 
@@ -42,6 +42,15 @@ API 20 起可安装；低于 API 23 的设备会自动跳过不兼容的 SNI 域
 - 迁移：支持 JSON/安卓数据库导入、原 EhViewer 下载目录恢复，以及阅读进度、应用设置、登录 Cookie、收藏、书签、图片文件和评论黑名单的 Wi-Fi 直连多选传输；本机 `igneous` 不会导出或被传入值覆盖。
 - 个性化：支持简体中文、繁体中文、明暗主题、多种主题色、标签翻译、过滤规则、评论黑名单和隐私保护。
 - 网络：支持系统/HTTP/SOCKS5 代理、DoH、内置 Hosts、SNI 域名前置、直连检测和网络诊断。
+
+## 0.7.7 更新
+
+- 主页、订阅、热门和收藏页的筛选按钮打开设置浮窗，可分别开关账号过滤和本地二次过滤。二次过滤新增页数范围，评分、页数及各条规则均可独立开关。
+- 过滤后结果较少时按列表滚动范围自动补页。列表末尾显示加载中、加载出错或已到达最后一页，出错后可上滑重试。
+- 分页阅读器支持图片四向跟手拖动。松手时按横向拖动距离或甩动速度决定是否滑动翻页，短拖回弹，放大后保留有效的平移位置。
+- 拖动阅读进度条时，图片随滑块跳转。调整长按图片操作浮窗的背景，消除上下异色边。
+- 修复阅读器连续加载图片时可能耗尽网络会话资源的问题，完善流式写入的大小限制、取消和清理。
+- 统一日志导出新增网络请求阶段记录。开启保存运行日志后，可查看请求完成、取消、失败及资源释放状态。
 
 ## 0.7.6 更新
 

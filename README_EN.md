@@ -12,8 +12,8 @@ EhViewer HarmonyOS is a HarmonyOS port of [Ehviewer_CN_SXJ](https://github.com/x
 
 Download the latest unsigned HAP from [GitHub Releases](https://github.com/suibianqwe/Ehviewer_OHOS/releases). It can be installed with tools such as [Auto Installer](https://github.com/likuai2010/auto-installer).
 
-- Current version `0.7.6`
-- Package [`EhViewer_OHOS_0.7.6.hap`](https://github.com/suibianqwe/Ehviewer_OHOS/releases/download/v0.7.6/EhViewer_OHOS_0.7.6.hap)
+- Current version `0.7.7`
+- Package [`EhViewer_OHOS_0.7.7.hap`](https://github.com/suibianqwe/Ehviewer_OHOS/releases/download/v0.7.7/EhViewer_OHOS_0.7.7.hap)
 - Target API: `26.0.0`
 - Compatible API: `6.0.0(20)`
 
@@ -37,6 +37,15 @@ See the [complete English user guide](docs/USER_GUIDE_EN.md) for first launch, l
 - Wide screens: resizable split panes with independent routes and focus-aware Back behavior.
 - Migration: JSON/Android database import, legacy EhViewer download recovery, and selectable Wi-Fi Direct transfer of reading progress, app settings, login cookies, bookmarks, favorites, blocklists, download metadata, and images. Local `igneous` is never exported or overwritten by incoming data.
 - Personalization and network: multiple languages/themes, translated tags, filters, privacy controls, HTTP/SOCKS5 proxy, DoH, hosts, SNI fronting, direct-connect detection, and diagnostics.
+
+## 0.7.7 updates
+
+- The filter button on Home, Subscriptions, Popular, and Favorites opens a panel with separate account and local secondary filter switches. Local filters support a page-count range and individual switches for rating, page count, and each rule.
+- Lists automatically fetch more results when filtering leaves too little content for the scroll viewport. The footer shows loading, failure, or the end of the list. Swipe up to retry after a failure.
+- In paged reading, images follow drags in any direction. Release after dragging far enough horizontally or flicking quickly to animate a page turn. Short drags snap back, and zoomed images keep their valid pan position.
+- The displayed image follows the reading progress slider as you drag it. The long-press image action panel has a consistent background along its top and bottom edges.
+- Fixed reader image requests exhausting network session resources over time. Improved streamed image size limits, cancellation, and cleanup.
+- Unified log exports now include network request stages. With runtime logging enabled, the report includes completion, cancellation, failure, and resource cleanup.
 
 ## 0.7.6 updates
 

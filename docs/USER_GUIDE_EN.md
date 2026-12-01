@@ -2,7 +2,7 @@
 
 English · [简体中文](USER_GUIDE.md)
 
-This guide applies to EhViewer HarmonyOS `0.7.6`. Button positions may vary with the device, system version, window size, and permissions, but the entry points and behavior are the same. Portrait screenshots show the phone layout; landscape screenshots use the unfolded foldable to demonstrate the tablet layout. Every reader screenshot in this guide was reached through `Subscriptions → Gallery details → Read`.
+This guide applies to EhViewer HarmonyOS `0.7.7`. Button positions may vary with the device, system version, window size, and permissions, but the entry points and behavior are the same. Portrait screenshots show the phone layout; landscape screenshots use the unfolded foldable to demonstrate the tablet layout. Every reader screenshot in this guide was reached through `Subscriptions → Gallery details → Read`.
 
 > Tip: the app follows the system proxy and language by default. On a working network, advanced options such as custom hosts, SNI fronting, and DoH are normally unnecessary.
 
@@ -106,7 +106,7 @@ Common list gestures:
 - Tap a card to open gallery details.
 - Long-press a card for supported quick actions such as favorite, download, share, history removal, or multi-select.
 - Pull down to refresh the current page.
-- Scroll to the bottom to load another page.
+- Scroll near the bottom to load another page. Lists also fetch more pages when filtering leaves little content. The footer shows the loading status. Swipe up to retry after a failure.
 
 ## 4. Browsing, list modes, and split view
 
@@ -217,7 +217,7 @@ Long-press a tag to copy it, subscribe to it, or block it:
 
 - Subscribe to Tag adds it to the website account's My Tags and avoids duplicate submissions.
 - Block Tag on Account updates the website account's blocked tags. It requires login and follows the website's account configuration.
-- Filter Tag Locally adds a rule under `Settings → EH → Filters` without changing website account data.
+- Filter Tag Locally adds a rule under `Settings → EH → Secondary filters` without changing website account data.
 
 Account actions submit the original English tag and namespace, not its translated display name, while retaining existing watch/hide flags, colors, and weights.
 
@@ -230,6 +230,8 @@ Closing gallery details or the reader restores the previous list position, split
 ## 7. Reader
 
 The embedded reader overlays the current page while the list stays mounted; the independent reader uses a separate full-screen window. Tap the center to show or hide controls. Use the side regions to turn pages, double-tap for quick zoom, pinch for continuous zoom, and long-press the image for image actions. Exiting restores the list position and split-view state.
+
+In paged reading, drag the image in any direction. Drag it far enough past a horizontal edge or release with a quick horizontal flick to animate a page turn. Short drags snap back, and zoomed images keep their valid pan position. The displayed image follows the reading progress slider as you drag it.
 
 Visible pages take loading priority, and requests outside the preload range stop after rapid navigation. Offscreen animations pause and restart when revisited. If a second page becomes ready late in adaptive spread mode, the first image stays visible while the new page slides in from the reading direction and settles into place. With system animations disabled, the layout changes immediately.
 
@@ -351,8 +353,9 @@ If an old download has no verifiable image identities and the old gallery is no 
 
 - Favorites supports cloud and local collections. Long-press a favorite for quick actions.
 - Opening details writes history; reading progress and online manga translation results are stored there. Configure the maximum under `Settings → EH`.
-- `Settings → EH → My Tags` manages subscribed and blocked tags and requires login.
-- `Settings → EH → Filters` controls tag, uploader, keyword, and rating filters.
+- `Settings → EH → My Tags` manages subscribed and blocked tags and requires login. Enable account filters just below it applies the filtering settings from Account configuration and My Tags.
+- `Settings → EH → Secondary filters` manages local tag, uploader, keyword, rating, and page-count rules. The page-count range describes which galleries stay visible. Leave either bound blank to omit that limit.
+- On Home, Subscriptions, Popular, and Favorites, the toolbar filter button opens the panel for toggling account and local filters and adjusting rating, page count, and existing rules.
 - The comment blocklist hides comments by exact username locally. It does not change website account data or block the user's uploads.
 
 JSON backup, supported Android database import, and Wi-Fi Direct transfer can carry the comment blocklist. Incoming entries are merged by username.
@@ -480,7 +483,7 @@ Use Test translation under Translation settings. For web-service 403/rate limits
 
 ### 15.5 Exporting diagnostic information
 
-`Settings → Advanced → Export logs` produces a unified diagnostic text file with device and system versions, relevant reader and network settings, runtime logs, the latest network diagnostics, saved parse-error response bodies, and enabled AI conversation/OCR records. The dedicated AI, OCR, and network diagnostic entry points use the same format with their corresponding records.
+`Settings → Advanced → Export logs` produces a unified diagnostic text file with device and system versions, relevant reader and network settings, runtime logs, the latest network diagnostics, saved parse-error response bodies, and enabled AI conversation/OCR records. The dedicated AI, OCR, and network diagnostic entry points use the same format with their corresponding records. With Save runtime log enabled, exports also include network request stages, durations, status codes, and resource cleanup.
 
 The app locally retains the most recent system crash or freeze independently of Save runtime log. Reopen the app after a fault and export to include the available fault type, threads, stack, memory information, and system attachment. Clear logs removes the saved diagnostic records together.
 
