@@ -1740,6 +1740,7 @@ export struct SearchCategoryChip {
 @Component
 export struct RatingStarBar {
   @Prop level: number = 1;
+  @Prop compact: boolean = false;
   onSelect: (level: number) => void = (_level: number) => {};
 
   private starActive(index: number): boolean {
@@ -1751,15 +1752,15 @@ export struct RatingStarBar {
   }
   build() {
     Column({ space: 4 }) {
-      Row({ space: 8 }) {
+      Row({ space: this.compact ? 5 : 8 }) {
         ForEach([1, 2, 3, 4, 5], (index: number) => {
           Button({ type: ButtonType.Circle, stateEffect: true }) {
             SymbolGlyph(this.starActive(index) ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'))
-              .fontSize(22)
+              .fontSize(this.compact ? 19 : 22)
               .fontColor([uiMaterialForegroundColor(this.starActive(index) ? '#D28A1E' : '#9AA8B4')])
           }
-          .width(36)
-          .height(36)
+          .width(this.compact ? 30 : 36)
+          .height(this.compact ? 30 : 36)
           .backgroundColor(uiMaterialBackground(this.starActive(index) ? '#6E521F' : themeSurfaceVariant()))
           .border({ width: 1, color: uiButtonHighlightBorderColor() })
           .backgroundEffect(uiTransparentButtonBackgroundEffect())

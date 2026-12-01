@@ -23,6 +23,7 @@ import {
 } from '../services/EhCommentBlacklistStore';
 import { ehAppLog } from '../services/EhAppLog';
 import { ehFaultLogStore } from '../services/EhFaultLogStore';
+import { networkRequestDiagnostics } from '../services/NetworkRequestDiagnostics';
 import { DOWNLOAD_NOTIFICATION_OPEN_DIRECTORY_KEY } from '../services/DownloadNotificationSupport';
 import {
   pauseBackgroundImageRequests,
@@ -99,6 +100,7 @@ export default class EntryAbility extends UIAbility {
   private lastTopAvoidPx: number = 0;
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+    networkRequestDiagnostics.initialize(this.context.filesDir);
     ehFaultLogStore.initialize(this.context, launchParam);
     this.captureDownloadDirectory(want);
     this.captureContinuation(want);

@@ -9,7 +9,7 @@ function erase(source) {
     .replace(/^(?:export )?interface \w+ \{[\s\S]*?^}\n/gm, '')
     .replace(/\bexport |\bprivate |@Concurrent\n/g, '')
     .replace(/(\w)\?:/g, '$1:')
-    .replace(/: (?:Promise<[^>]+>|Record<[^>]+>|common\.UIAbilityContext|AbilityConstant\.LaunchParam|hiAppEvent\.AppEventInfo|hiAppEvent\.AppEventGroup|DiagnosticLogFile|EhFaultLogStore|EhAppLog|SavedFault|string|number|boolean|void|Error)(?:\[\])?(?: \| undefined)?/g, '')
+    .replace(/: (?:Promise<[^>]+>|Record<[^>]+>|common\.UIAbilityContext|AbilityConstant\.LaunchParam|hiAppEvent\.AppEventInfo|hiAppEvent\.AppEventGroup|DiagnosticLogFile|NetworkRequestDiagnostics|EhFaultLogStore|EhAppLog|SavedFault|string|number|boolean|void|Error)(?:\[\])?(?: \| undefined)?/g, '')
     .replace(/: \(\) => Promise<string>/g, '')
     .replace(/ as (?:BusinessError|SavedFault|FaultParams|string)/g, '');
 }
@@ -283,6 +283,7 @@ test('unified reports include faults and body contents, isolate read failures an
   const Export = Function('deviceInfo', 'taskpool', 'ehAppLog', 'ehFaultLogStore', 'ehParseErrorBodyStore',
     'aiTranslationConversationLog', 'readerOcrDebugLog', 'DiagnosticLogFile', 'readDiagnosticFile',
     'redactDiagnosticExportTask', 'ehSettingsStore', 'EH_APP_VERSION_CODE', 'EH_APP_VERSION_NAME', 'EH_TARGET_PLATFORM',
+    'networkRequestDiagnostics',
     source + ';return EhDiagnosticExport;')(
       { productModel: 'test tablet', deviceType: 'tablet', osFullName: 'test OS', displayVersion: 'test build', sdkApiVersion: 20 },
       { execute: async (_fn, content) => redactDiagnosticText(content) },
@@ -290,11 +291,13 @@ test('unified reports include faults and body contents, isolate read failures an
       { read: async () => 'NativeCrash stack sample', clear: async () => {} },
       { list: async () => [{ name: 'failed.html', path: '/body', size: 50 }], clear: async () => {} },
       records, { read: async () => 'OCR layout data', clear: async () => {} },
-      env.DiagnosticLogFile, async () => '<html>failed response body</html>', () => {}, settings, 705, '0.7.5', 'API 20–26');
+      env.DiagnosticLogFile, async () => '<html>failed response body</html>', () => {}, settings, 705, '0.7.5', 'API 20–26',
+      { read: async () => 'transport=rcp-stream stage=closed', clear: async () => {} });
   const exporter = new Export();
   const all = await exporter.create({ filesDir: '/app' });
   for (const fragment of ['test tablet', 'API 20', 'NativeCrash stack sample', 'Section unavailable',
-    'failed response body', 'AI request/response', 'OCR layout data']) assert.ok(all.includes(fragment), fragment);
+    'failed response body', 'AI request/response', 'OCR layout data', '[Network Request Lifecycle]',
+    'transport=rcp-stream stage=closed']) assert.ok(all.includes(fragment), fragment);
   const ai = await exporter.create({ filesDir: '/app' }, 'ai');
   assert.match(ai, /AI request\/response/);
   assert.ok(!ai.includes('OCR layout data'));
@@ -303,4 +306,26 @@ test('unified reports include faults and body contents, isolate read failures an
   assert.ok(!ocr.includes('AI request/response'));
   await exporter.rememberNetwork({ filesDir: '/app' }, 'network probe result');
   assert.match(await exporter.create({ filesDir: '/app' }, 'network'), /network probe result/);
+});
+
+test('network lifecycle logging is opt-in, bounds pending events and clears queued records', async () => {
+  const env = memoryFiles();
+  let enabled = false;
+  const { diagnostics, Trace } = Function('DiagnosticLogFile', 'ehSettingsStore',
+    erase(read('NetworkRequestDiagnostics.ets')) +
+    ';return { diagnostics: networkRequestDiagnostics, Trace: NetworkRequestTrace };')(
+    env.DiagnosticLogFile, { getValue: () => enabled ? 'On' : 'Off' });
+  diagnostics.initialize('/app');
+  const trace = new Trace('networkkit-http');
+  trace.record('disabled');
+  assert.equal(await diagnostics.read('/app'), '');
+  enabled = true;
+  for (let index = 0; index < 140; index++) trace.record('active-count', ' active=' + index);
+  const text = await diagnostics.read('/app');
+  assert.match(text, /Earlier events dropped: 12/);
+  assert.match(text, /id=\S+ transport=networkkit-http stage=active-count elapsedMs=\d+ active=139/);
+  assert.doesNotMatch(text, /active=0\n|disabled/);
+  trace.record('queued');
+  await diagnostics.clear('/app');
+  assert.equal(await diagnostics.read('/app'), '');
 });

@@ -68,6 +68,7 @@ export interface GalleryListSceneCache {
   favoriteCat: number;
   favoriteCategories: FavoriteCategoryInfo[];
   hasFirstRefresh: boolean;
+  filterRulesRevision: number;
   filterActive: boolean;
   accountFilterEnabled: boolean;
   searchMode: ListMode;
@@ -86,6 +87,10 @@ export interface GalleryListSceneCache {
   searchSubmitted: boolean;
   listScrollOffset: number;
   appendExhausted?: boolean;
+  appendFailed?: boolean;
+  appendPageReady?: boolean;
+  appendPageSignature?: string;
+  appendCursors?: string[];
 }
 
 export interface SearchResultDraft {
@@ -411,5 +416,6 @@ export function favoriteCategoryCountText(count: number): string {
   return count >= 0 ? count.toString() : '';
 }
 export function localGalleryFilterRoute(route: GalleryRoute): boolean {
-  return route === GalleryRoute.Home || route === GalleryRoute.Subscription || route === GalleryRoute.WhatsHot;
+  return route === GalleryRoute.Home || route === GalleryRoute.Subscription || route === GalleryRoute.WhatsHot ||
+    route === GalleryRoute.Favorites;
 }

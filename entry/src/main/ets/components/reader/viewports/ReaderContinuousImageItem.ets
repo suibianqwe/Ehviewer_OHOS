@@ -919,7 +919,6 @@ export struct ReaderContinuousImageItem {
             }),
           PanGesture({ fingers: 1, distance: 3 })
             .onActionStart(() => {
-              this.imageModel.panStart();
               this.onHorizontalDragStart(this.horizontalMaxOffsetX());
               this.reportState();
             })

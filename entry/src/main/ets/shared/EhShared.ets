@@ -12,6 +12,9 @@ import {
   DEFAULT_DOWNLOAD_LABEL_SETTING_KEY,
   FLOATING_ACTION_HOLDING_HAND_SETTING_KEY,
   HISTORY_INFO_SIZE_KEY,
+  LOCAL_GALLERY_FILTER_SETTING_KEY,
+  LOCAL_PAGE_FILTER_SETTING_KEY,
+  LOCAL_RATING_FILTER_SETTING_KEY,
   MULTI_DEVICE_CONTINUATION_SETTING_KEY,
   ehSettingsStore,
   historyInfoSizeLimitFromValue,
@@ -567,9 +570,14 @@ export function padTwo(n: number): string {
 }
 
 export function applyGalleryFilters(galleries: GalleryInfo[]): GalleryInfo[] {
+  if (ehSettingsStore.getValue(LOCAL_GALLERY_FILTER_SETTING_KEY, 'On') === 'Off') {
+    return galleries;
+  }
+  const ratingEnabled = ehSettingsStore.getValue(LOCAL_RATING_FILTER_SETTING_KEY, 'On') !== 'Off';
+  const pagesEnabled = ehSettingsStore.getValue(LOCAL_PAGE_FILTER_SETTING_KEY, 'On') !== 'Off';
   const filtered: GalleryInfo[] = [];
   for (let i = 0; i < galleries.length; i++) {
-    if (!ehFilterStore.isFiltered(galleries[i])) {
+    if (!ehFilterStore.isFiltered(galleries[i], ratingEnabled, pagesEnabled)) {
       filtered.push(galleries[i]);
     }
   }
@@ -1245,8 +1253,9 @@ export function settingsRowsForPanel(panel: SettingsPanel, themeName: string, en
         'View or import identity cookies; local igneous is never exported or transferred', '', 'navigation'),
       optionSettingsRow('gallery_site', 'Gallery site', 'Select E-Hentai or ExHentai for browsing and requests', entries, ['E-Hentai', 'ExHentai']),
       staticSettingsRow('u_config', 'UConfig', 'Account configuration page, requires sign in', '', 'navigation'),
-      optionSettingsRow('use_account_default_filter', 'Use account filters', 'Use filtering options captured from UConfig', entries, ON_OFF_OPTIONS),
       staticSettingsRow('my_tags', 'My Tags', 'Manage watched and hidden tags, requires sign in', '', 'navigation'),
+      optionSettingsRow('use_account_default_filter', 'Enable account filters',
+        'Apply the filtering options configured in Account configuration and My Tags', entries, ON_OFF_OPTIONS),
       optionSettingsRow('launch_page', 'Launch page', 'Default start scene after warnings and sign-in checks', entries, ['Homepage', 'Subscription', 'What\'s Hot', 'Favorites']),
       optionSettingsRow('list_mode', 'List mode', 'Choose detail, thumbnail or extended gallery cards', entries, ['Detail', 'Thumb', 'Extended'])
     ];
@@ -1282,7 +1291,8 @@ export function settingsRowsForPanel(panel: SettingsPanel, themeName: string, en
         ['Classic', 'Harmony']),
       optionSettingsRow(FLOATING_ACTION_HOLDING_HAND_SETTING_KEY, 'Smart grip',
         'Move floating action buttons to the detected holding hand', entries, ON_OFF_OPTIONS),
-      staticSettingsRow('filter', 'Filter', 'Keyword/gallery filtering rules', '', 'navigation'),
+      staticSettingsRow('filter', 'Secondary filters',
+        'Manage local gallery filters for keywords, tags, ratings, and page counts', '', 'navigation'),
       staticSettingsRow('comment_blacklist', 'Comment blacklist',
         'Block comments from selected user names', '', 'navigation'),
       optionSettingsRow('show_eh_events', 'Automatic check-in',
@@ -1914,8 +1924,10 @@ export function withGalleryListMessage(result: GalleryListLoadResult, message: s
     pages: result.pages,
     nextPage: result.nextPage,
     nextUrl: result.nextUrl,
+    endReached: result.endReached,
     resultCount: result.resultCount,
-    galleries: result.galleries
+    galleries: result.galleries,
+    favoriteCategories: result.favoriteCategories
   };
 }
 

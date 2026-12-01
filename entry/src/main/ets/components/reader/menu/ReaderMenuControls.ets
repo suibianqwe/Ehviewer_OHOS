@@ -7,6 +7,7 @@ import {
 } from '../../../shared/EhShared';
 import { readerSelectColors, selectArrowModifier } from '../../../shared/EhSelectStyle';
 import {
+  isDarkTheme,
   themeDividerColor,
   themePrimaryColor,
   themePrimaryText,
@@ -16,11 +17,8 @@ import { PopupScrim } from '../../PopupScrim';
 import {
   isHarmonyMaterialEnabled,
   uiButtonHighlightBorderColor,
-  uiButtonMaterial,
-  uiTransparentButtonBackgroundEffect,
   uiDialogBlurOptions,
   uiDialogBlurStyle,
-  uiDialogMaterial,
   uiDialogSurfaceBackground,
   uiDialogSurfaceRadius,
   uiDialogSurfaceShadow,
@@ -66,6 +64,7 @@ export struct ReaderImageActionDialog {
   onShare: () => void = () => {};
   onSaveToAlbum: (result: SaveButtonOnClickResult) => void = (_result: SaveButtonOnClickResult) => {};
   onSave: () => void = () => {};
+  onPanelMeasured: (width: number, height: number) => void = () => {};
 
   build() {
     Column({ space: 0 }) {
@@ -89,7 +88,8 @@ export struct ReaderImageActionDialog {
         .width('100%')
         .height(48)
         .padding({ left: 16, right: 16 })
-        .backgroundColor(Color.Transparent)
+        // ArkUI forces security-button colors below alpha 0x1A to opaque.
+        .backgroundColor(isDarkTheme() ? '#1A171923' : '#1AFFFFFF')
         .borderRadius(0)
         .fontSize(15)
         .fontColor(themePrimaryText())
@@ -108,14 +108,15 @@ export struct ReaderImageActionDialog {
     }
     .width('78%')
     .constraintSize({ maxWidth: 360 })
-    .padding({ top: 6, bottom: 6 })
-    .backgroundColor(uiMaterialBackground(uiDialogSurfaceBackground()))
+    .backgroundColor(uiDialogSurfaceBackground())
     .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseInOut }))
     .shadow(uiDialogSurfaceShadow())
-    .clip(true)
     .borderRadius(uiDialogSurfaceRadius())
     .backgroundBlurStyle(uiDialogBlurStyle(), uiDialogBlurOptions())
-    .systemMaterial(uiDialogMaterial())
+    .clip(true)
+    .onAreaChange((_oldArea: Area, newArea: Area) => {
+      this.onPanelMeasured(Number.parseFloat(newArea.width.toString()), Number.parseFloat(newArea.height.toString()));
+    })
   }
 }
 
@@ -144,10 +145,8 @@ struct ReaderImageActionButton {
     }
     .width('100%')
     .height(48)
-    .backgroundColor(uiMaterialBackground(Color.Transparent))
+    .backgroundColor(Color.Transparent)
     .borderRadius(0)
-    .backgroundEffect(uiTransparentButtonBackgroundEffect())
-    .systemMaterial(uiButtonMaterial())
     .onClick(() => {
       this.onTap();
     })

@@ -143,6 +143,6 @@ test('persistent page call sites use only render transforms, transparent layers 
   assert.match(image, /backgroundColor\(this\.transparentBackground \? Color\.Transparent/);
   assert.match(image, /if \(event\.loadingStatus === 1\) \{\s*this\.onImageReady\(true\)/);
   assert.doesNotMatch(scene, /\? ':paired' : ':single'|paired === this\.shouldPairPage\(index\)/);
-  assert.match(scene, /disableSwipe\(this\.isDisableSwipe \|\| this\.pairedJoining\)/);
+  assert.match(scene, /disableSwipe\(true\)/);
   assert.match(viewport, /prepareForPresentation: offset === 1 && this\.preparedSecond/);
 });

@@ -43,7 +43,7 @@ import {
 } from './EhNetworkConfig';
 import { TopListParseResult, parseTopList } from './TopListParser';
 import { parseTorrentList } from './TorrentParser';
-import { acquireHttpRequest, retireHttpRequest, markHttpRequestVolatile } from './HttpRequestLifecycle';
+import { acquireHttpRequest, retireHttpRequest, markHttpRequestVolatile, recordHttpStage } from './HttpRequestLifecycle';
 import {
   buildAndroidChromeBrandHeader,
   buildAndroidChromeUserAgent,
@@ -125,6 +125,7 @@ export interface GalleryListLoadResult {
   pages: number;
   nextPage: number;
   nextUrl: string;
+  endReached?: boolean;
   resultCount: string;
   galleries: GalleryInfo[];
   favoriteCategories?: FavoriteCategoryInfo[];
@@ -740,17 +741,18 @@ export class EhHttpClient {
   }
 
   async loadGalleryList(builder: ListUrlBuilder, site: GallerySite = GallerySite.E,
-    includeUConfig: boolean = true): Promise<GalleryListLoadResult> {
+    includeUConfig: boolean = true, forceReload: boolean = false): Promise<GalleryListLoadResult> {
     if (builder.mode === ListMode.ImageSearch) {
       return this.loadImageSearchList(builder, site);
     }
     const url = builder.build(site);
-    return this.loadGalleryListUrl(url, site, includeUConfig);
+    return this.loadGalleryListUrl(url, site, includeUConfig, forceReload);
   }
 
-  async loadFavoritesList(builder: FavListUrlBuilder, site: GallerySite = GallerySite.E): Promise<GalleryListLoadResult> {
+  async loadFavoritesList(builder: FavListUrlBuilder, site: GallerySite = GallerySite.E,
+    includeUConfig: boolean = true, forceReload: boolean = false): Promise<GalleryListLoadResult> {
     const url = builder.build(site);
-    return this.loadGalleryListUrl(url, site);
+    return this.loadGalleryListUrl(url, site, includeUConfig, forceReload);
   }
 
   async loadFavoriteCategories(site: GallerySite): Promise<FavoriteCategoryInfo[]> {
@@ -763,9 +765,9 @@ export class EhHttpClient {
   }
 
   async loadGalleryListUrl(url: string, site: GallerySite = GallerySite.E,
-    includeUConfig: boolean = true): Promise<GalleryListLoadResult> {
+    includeUConfig: boolean = true, forceReload: boolean = false): Promise<GalleryListLoadResult> {
     try {
-      const response = await this.getText(url, EhUrl.getReferer(site), includeUConfig ? 60000 : 0,
+      const response = await this.getText(url, EhUrl.getReferer(site), includeUConfig && !forceReload ? 60000 : 0,
         { includeUConfig: includeUConfig });
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return {
@@ -797,6 +799,7 @@ export class EhHttpClient {
         pages: parsed.pages,
         nextPage: parsed.nextPage,
         nextUrl: parsed.nextUrl,
+        endReached: parsed.endReached,
         resultCount: parsed.resultCount,
         galleries: parsed.galleries,
         favoriteCategories: parsed.favoriteCategories
@@ -1316,15 +1319,16 @@ export class EhHttpClient {
       await this.fillGalleryListByApi(parsed.galleries, url, site);
       this.saveParseErrorBodyIfNeeded('image_search', redirectUrl.length > 0 ? redirectUrl : url, response.statusCode,
         parsed.warning, parsed.galleries.length === 0 && parsed.warning.length > 0, response.body);
-      const ok = true;
+      const ok = parsed.galleries.length > 0 || parsed.endReached;
       return {
         ok: ok,
         url: redirectUrl.length > 0 ? redirectUrl : url,
         statusCode: response.statusCode,
-        message: parsed.galleries.length > 0 ? 'Parsed image search results' : 'No results',
+        message: parsed.galleries.length > 0 ? 'Parsed image search results' : (ok ? 'No results' : parsed.warning),
         pages: parsed.pages,
         nextPage: parsed.nextPage,
         nextUrl: parsed.nextUrl,
+        endReached: parsed.endReached,
         resultCount: parsed.resultCount,
         galleries: parsed.galleries
       };
@@ -1680,9 +1684,14 @@ function yieldToEventLoop(): Promise<void> {
 
 async function requestToCompletion(request: http.HttpRequest, url: string,
   options: http.HttpRequestOptions): Promise<http.HttpResponse> {
+  recordHttpStage(request, 'fetch-start', ' source=gallery-client doh=' + (options.dnsOverHttps !== undefined).toString());
   try {
-    return await request.request(url, options);
+    const response = await request.request(url, options);
+    recordHttpStage(request, 'fetch-complete', ' status=' + response.responseCode.toString());
+    return response;
   } catch (error) {
+    const code = (error as Record<string, Object>)['code'];
+    recordHttpStage(request, 'failed', ' code=' + (typeof code === 'number' ? code.toString() : 'none'));
     throw new Error(networkErrorMessage(error));
   }
 }

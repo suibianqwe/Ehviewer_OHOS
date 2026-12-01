@@ -23,6 +23,9 @@ export const FLOATING_ACTION_HOLDING_HAND_SETTING_KEY: string = 'floating_action
 export const FLOATING_ACTION_HOLDING_HAND_REVISION_KEY: string = 'floatingActionHoldingHandRevision';
 export const MULTI_DEVICE_CONTINUATION_SETTING_KEY: string = 'multi_device_continuation';
 export const REMOTE_SYNC_WIFI_ONLY_KEY: string = 'remote_sync_wifi_only';
+export const LOCAL_GALLERY_FILTER_SETTING_KEY: string = 'local_gallery_filter';
+export const LOCAL_RATING_FILTER_SETTING_KEY: string = 'local_rating_filter';
+export const LOCAL_PAGE_FILTER_SETTING_KEY: string = 'local_page_filter';
 const HISTORY_INFO_SIZE_OPTIONS: string[] = ['100', '500', '1000', '5000', '10000', '20000'];
 const DEVICE_LOCAL_SETTING_KEYS: string[] = ['download_location', 'download_public_root_path'];
 
@@ -47,6 +50,9 @@ export function defaultSettingEntries(): SettingEntry[] {
   return [
     { key: 'gallery_site', value: 'E-Hentai' },
     { key: 'use_account_default_filter', value: 'On' },
+    { key: LOCAL_GALLERY_FILTER_SETTING_KEY, value: 'On' },
+    { key: LOCAL_RATING_FILTER_SETTING_KEY, value: 'On' },
+    { key: LOCAL_PAGE_FILTER_SETTING_KEY, value: 'On' },
     { key: 'follow_system_dark_mode', value: 'Off' },
     { key: 'theme', value: 'Light' },
     { key: 'theme_color', value: 'Blue' },

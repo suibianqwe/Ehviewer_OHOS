@@ -10,6 +10,7 @@ import {
 } from '../services/EhWindowImmersive';
 import { ehAppLog } from '../services/EhAppLog';
 import { ehFaultLogStore } from '../services/EhFaultLogStore';
+import { networkRequestDiagnostics } from '../services/NetworkRequestDiagnostics';
 import { ehSettingsStore } from '../services/EhSettingsStore';
 import { refreshEhConnectionsAfterForeground } from '../services/EhNetworkConfig';
 import { cancelQueuedReaderImageRequests } from '../services/ReaderImageCache';
@@ -33,6 +34,7 @@ export default class ReaderAbility extends UIAbility {
   private windowStateRestoreStarted: boolean = false;
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+    networkRequestDiagnostics.initialize(this.context.filesDir);
     ehFaultLogStore.initialize(this.context, launchParam);
     this.restoreContinuationSession(want);
   }

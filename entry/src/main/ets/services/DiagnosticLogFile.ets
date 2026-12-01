@@ -56,7 +56,7 @@ export class DiagnosticLogFile {
     this.limit = limit;
   }
 
-  append(directory: string, text: string): void {
+  append(directory: string, text: string): Promise<void> {
     this.pending = this.pending.then(async () => {
       const path = directory + '/' + this.name;
       let size = 0;
@@ -74,6 +74,7 @@ export class DiagnosticLogFile {
       }
       this.failure = '';
     }).catch((error: Error) => { this.failure = String(error); });
+    return this.pending;
   }
 
   read(directory: string): Promise<string> {

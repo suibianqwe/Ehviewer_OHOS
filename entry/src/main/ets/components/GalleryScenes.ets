@@ -11,6 +11,13 @@ import {
 } from '../services/EhHttpClient';
 import { DEFAULT_ADVANCE_SEARCH, EhUrl, FavListUrlBuilder, ListMode, ListUrlBuilder, buildJumpSeekUrl } from '../services/EhUrl';
 import { FILTER_RULE_REVISION_KEY, ehFilterStore } from '../services/EhFilterStore';
+import {
+  GALLERY_APPEND_RETRY_DELAYS_MS,
+  galleryPageSignature,
+  isLastGalleryPage,
+  isSuccessfulGalleryPage,
+  repeatsGalleryPage
+} from '../services/GalleryListPagination';
 import { ehHistoryStore } from '../services/EhHistoryStore';
 import { ehLocalFavoritesStore } from '../services/EhLocalFavoritesStore';
 import { DownloadLabel, ehDownloadStore } from '../services/EhDownloadStore';
@@ -60,6 +67,7 @@ import {
 import { GalleryDetailHostScene } from './GalleryDetailHostScene';
 import { PopupScrim } from './PopupScrim';
 import { BookmarkEditor } from './BookmarkEditor';
+import { FilterSettingsDialog } from './FilterSettingsDialog';
 import { ReaderSessionScene } from './ReaderHostScene';
 import {
   DOWNLOAD_LABEL_OPTION_ASK,
@@ -234,6 +242,9 @@ export struct GalleryListScene {
   @State scrollResetVersion: number = 0;
   @State fabExpanded: boolean = false;
   @State filterActive: boolean = false;
+  @State filterSettingsVisible: boolean = false;
+  private filterSettingsChanged: boolean = false;
+  private loadedFilterRulesRevision: number = -1;
   @State accountFilterEnabled: boolean = true;
   @State searchFilterEnabled: boolean = true;
   @State showSearchResultScene: boolean = false;
@@ -297,6 +308,13 @@ export struct GalleryListScene {
   @State renderVersion: number = 0;
   @State isLoadingMore: boolean = false;
   @State appendExhausted: boolean = false;
+  @State appendFailed: boolean = false;
+  @State appendPageReady: boolean = false;
+  private appendFailureCount: number = 0;
+  private appendTimer: number = -1;
+  private listMounted: boolean = false;
+  private appendPageSignature: string = '';
+  private appendCursors: Set<string> = new Set();
   @StorageProp(LANGUAGE_REVISION_KEY) languageRevision: number = 0;
   @StorageProp('statusBarHeight') statusBarHeightPx: number = 0;
   @StorageProp(SPLIT_PANE_RATIO_REVISION_KEY) @Watch('onSplitPaneRatioRevisionChange') splitPaneRatioRevision: number = 0;
@@ -356,6 +374,10 @@ export struct GalleryListScene {
     if (cache === undefined) {
       return false;
     }
+    if (!this.useLocalProvider && localGalleryFilterRoute(this.sourceRoute) &&
+      cache.filterRulesRevision !== this.filterRulesRevision) {
+      return false;
+    }
     this.keyword = cache.keyword;
     this.statusText = cache.statusText;
     this.requestUrl = cache.requestUrl;
@@ -367,7 +389,8 @@ export struct GalleryListScene {
     this.galleries = cache.galleries;
     this.favoriteCat = cache.favoriteCat;
     this.favoriteCategories = cache.favoriteCategories;
-    this.hasFirstRefresh = cache.hasFirstRefresh;
+    this.hasFirstRefresh = cache.hasFirstRefresh && cache.appendPageReady === true;
+    this.loadedFilterRulesRevision = cache.filterRulesRevision;
     this.filterActive = this.isSearchResultScene ? false : cache.filterActive;
     this.accountFilterEnabled = cache.accountFilterEnabled !== false;
     this.searchFilterEnabled = cache.searchFilterEnabled !== false;
@@ -387,6 +410,11 @@ export struct GalleryListScene {
     this.searchSubmitted = cache.searchSubmitted === true;
     this.listScrollOffset = cache.listScrollOffset;
     this.appendExhausted = cache.appendExhausted === true;
+    this.appendFailed = cache.appendFailed === true;
+    this.appendPageReady = cache.appendPageReady === true;
+    this.appendFailureCount = 0;
+    this.appendPageSignature = cache.appendPageSignature ?? '';
+    this.appendCursors = new Set(cache.appendCursors ?? []);
     return true;
   }
 
@@ -434,6 +462,7 @@ export struct GalleryListScene {
       favoriteCat: this.favoriteCat,
       favoriteCategories: this.favoriteCategories,
       hasFirstRefresh: this.hasFirstRefresh,
+      filterRulesRevision: this.loadedFilterRulesRevision,
       filterActive: this.filterActive,
       accountFilterEnabled: this.accountFilterEnabled,
       searchFilterEnabled: this.searchFilterEnabled,
@@ -451,7 +480,11 @@ export struct GalleryListScene {
       imageShowExpunged: this.imageSearchShowExpunged,
       searchSubmitted: this.searchSubmitted,
       listScrollOffset: this.listScrollOffset,
-      appendExhausted: this.appendExhausted
+      appendExhausted: this.appendExhausted,
+      appendFailed: this.appendFailed,
+      appendPageReady: this.appendPageReady,
+      appendPageSignature: this.appendPageSignature,
+      appendCursors: Array.from(this.appendCursors)
     });
   }
 
@@ -557,6 +590,7 @@ export struct GalleryListScene {
   }
 
   aboutToAppear(): void {
+    this.listMounted = true;
     applyAppChromeImmersiveMode();
     this.syncSceneContentWidthFromWindow();
     // The cache key contains the account-filter setting. Root settings are already loaded
@@ -673,6 +707,9 @@ export struct GalleryListScene {
   }
 
   aboutToDisappear(): void {
+    this.listMounted = false;
+    this.cancelScheduledAppend();
+    this.isLoadingMore = false;
     if (this.coverSearchSource !== undefined) {
       this.listRequestGate.begin();
     }
@@ -693,6 +730,10 @@ export struct GalleryListScene {
   }
 
   private handleSystemBack(): boolean {
+    if (this.filterSettingsVisible) {
+      this.closeFilterSettings();
+      return true;
+    }
     if (this.addBookmarkDialogVisible) {
       this.addBookmarkDialogVisible = false;
       this.editingBookmarkId = '';
@@ -760,6 +801,8 @@ export struct GalleryListScene {
   }
 
   private resetToTopLevel(): void {
+    this.filterSettingsVisible = false;
+    this.filterSettingsChanged = false;
     if (this.showReader) {
       leaveEmbeddedReaderFullscreen();
     }
@@ -810,12 +853,16 @@ export struct GalleryListScene {
     this.loadRemote(pageIndex, preserveExisting, onDone);
   }
 
-  private absoluteListUrl(url: string): string {
+  private absoluteListUrl(url: string, baseUrl: string = this.requestUrl): string {
     if (url.indexOf('http://') === 0 || url.indexOf('https://') === 0) {
       return url;
     }
     if (url.indexOf('//') === 0) {
       return 'https:' + url;
+    }
+    if (url.startsWith('?') && (baseUrl.startsWith('https://') || baseUrl.startsWith('http://'))) {
+      const separator = baseUrl.search(/[?#]/);
+      return (separator >= 0 ? baseUrl.substring(0, separator) : baseUrl) + url;
     }
     const host = EhUrl.getHost(this.activeSite);
     if (url.indexOf('/') === 0) {
@@ -887,6 +934,7 @@ export struct GalleryListScene {
 
   private beginListReplacement(pageIndex: number, preserveExisting: boolean): number {
     const generation = this.listRequestGate.begin();
+    this.resetAppendState();
     this.pageIndex = pageIndex;
     this.statusText = 'Loading...';
     if (!preserveExisting) {
@@ -894,8 +942,6 @@ export struct GalleryListScene {
       this.galleries = [];
     }
     this.nextUrl = '';
-    this.isLoadingMore = false;
-    this.appendExhausted = false;
     if (pageIndex === 0) {
       this.resetListScroll();
       this.scrollResetVersion++;
@@ -911,14 +957,18 @@ export struct GalleryListScene {
     if (this.listRequestGate.isCurrent(generation)) {
       this.requestUrl = result.url;
       this.galleries = this.visibleRemoteGalleries(result.galleries);
+      this.loadedFilterRulesRevision = this.filterRulesRevision;
       if (remote) {
         this.updateFavoriteCategories(result.favoriteCategories);
       }
-      this.statusText = result.ok || !remote ? result.message : galleryListFailureMessage(result, this.activeSite);
       this.totalPages = result.pages;
       this.nextUrl = result.nextUrl;
       this.resultCount = result.resultCount;
-      this.appendExhausted = this.isAppendExhausted(result, pageIndex, result.galleries.length);
+      const local = !remote || result.url.startsWith('local:');
+      this.appendPageReady = isSuccessfulGalleryPage(result, local);
+      this.statusText = this.appendPageReady || !remote ? result.message : galleryListFailureMessage(result, this.activeSite);
+      this.appendExhausted = isLastGalleryPage(result, pageIndex, local);
+      this.rememberAppendPage(result);
       this.renderVersion++;
       this.saveListCache();
     }
@@ -941,98 +991,81 @@ export struct GalleryListScene {
     }
   }
 
-  private loadAppendPage(): void {
-    if (this.isSearchResultScene && !this.searchSubmitted) {
-      return;
+  private loadAppendPage(retryFailed: boolean): void {
+    if (!this.canAppendPage() || this.isLoadingMore || this.appendFailed !== retryFailed) return;
+    this.appendFailed = false;
+    this.appendFailureCount = 0;
+    this.requestAppendPage(retryFailed);
+  }
+
+  private canAppendPage(): boolean {
+    return this.listMounted && this.appendPageReady && !this.appendExhausted &&
+      (!this.isSearchResultScene || this.searchSubmitted);
+  }
+
+  private cancelScheduledAppend(): void {
+    if (this.appendTimer >= 0) {
+      clearTimeout(this.appendTimer);
+      this.appendTimer = -1;
     }
-    if (this.isLoadingMore) {
-      return;
-    }
-    if (this.appendExhausted) {
-      this.statusText = uiText('All pages loaded');
-      return;
-    }
-    if (this.useLocalProvider) {
-      this.loadAppendLocalPage();
-      return;
-    }
-    // Only stop if we have confirmed total page count AND already at the last page
-    if (this.nextUrl.length === 0 && this.totalPages > 0 && this.pageIndex >= this.totalPages - 1) {
-      this.statusText = uiText('All pages loaded');
-      this.appendExhausted = true;
-      return;
-    }
+  }
+
+  private resetAppendState(): void {
+    this.cancelScheduledAppend();
+    this.isLoadingMore = false;
+    this.appendExhausted = false;
+    this.appendFailed = false;
+    this.appendPageReady = false;
+    this.appendFailureCount = 0;
+    this.appendPageSignature = '';
+    this.appendCursors.clear();
+  }
+
+  private scheduleAppendRetry(generation: number, delay: number): void {
+    this.cancelScheduledAppend();
+    this.isLoadingMore = true;
+    this.appendTimer = setTimeout(() => {
+      this.appendTimer = -1;
+      if (!this.listRequestGate.isCurrent(generation)) return;
+      if (!this.canAppendPage()) {
+        this.isLoadingMore = false;
+        return;
+      }
+      this.requestAppendPage(true);
+    }, delay);
+  }
+
+  private requestAppendPage(forceReload: boolean): void {
     const nextPage = this.pageIndex + 1;
     this.isLoadingMore = true;
     const generation = this.listRequestGate.snapshot();
 
-    let loadUrl: string = this.nextUrl;
-    if (loadUrl.length > 0 && (this.searchMode === ListMode.Tag || this.searchMode === ListMode.Uploader)) {
-      const extraParams: string[] = [];
-      const effectiveCategory = this.requestCategoryForMode(this.searchMode);
-      if (effectiveCategory !== GalleryCategory.None) {
-        extraParams.push('f_cats=' + ((~effectiveCategory) & ALL_CATEGORY).toString());
-      }
-      if (this.advancedSearchEnabled && this.advanceSearch !== -1) {
-        extraParams.push('advsearch=1');
-        if ((this.advanceSearch & 0x1) !== 0) {
-          extraParams.push('f_sname=on');
-        }
-        if ((this.advanceSearch & 0x2) !== 0) {
-          extraParams.push('f_stags=on');
-        }
-        if ((this.advanceSearch & 0x4) !== 0) {
-          extraParams.push('f_sdesc=on');
-        }
-        if ((this.advanceSearch & 0x8) !== 0) {
-          extraParams.push('f_storr=on');
-        }
-        if ((this.advanceSearch & 0x10) !== 0) {
-          extraParams.push('f_sto=on');
-        }
-        if ((this.advanceSearch & 0x20) !== 0) {
-          extraParams.push('f_sdt1=on');
-        }
-        if ((this.advanceSearch & 0x40) !== 0) {
-          extraParams.push('f_sdt2=on');
-        }
-        if ((this.advanceSearch & 0x80) !== 0) {
-          extraParams.push('f_sh=on');
-        }
-        if ((this.advanceSearch & 0x100) !== 0) {
-          extraParams.push('f_sfl=on');
-        }
-        if ((this.advanceSearch & 0x200) !== 0) {
-          extraParams.push('f_sfu=on');
-        }
-        if ((this.advanceSearch & 0x400) !== 0) {
-          extraParams.push('f_sft=on');
-        }
-        if (this.minRating !== -1) {
-          extraParams.push('f_sr=on');
-          extraParams.push('f_srdd=' + this.minRating.toString());
-        }
-        if (this.pageFrom !== -1 || this.pageTo !== -1) {
-          extraParams.push('f_sp=on');
-          extraParams.push('f_spf=' + (this.pageFrom !== -1 ? this.pageFrom.toString() : ''));
-          extraParams.push('f_spt=' + (this.pageTo !== -1 ? this.pageTo.toString() : ''));
-        }
-      }
-      if (extraParams.length > 0) {
-        loadUrl = loadUrl + (loadUrl.indexOf('?') >= 0 ? '&' : '?') + extraParams.join('&');
-      }
-    }
-
-    const request =
-      loadUrl.length > 0 ?
-        this.client.loadGalleryListUrl(this.absoluteListUrl(loadUrl), this.activeSite, this.includeAccountUConfig()) :
-        this.loadRoutePageWithFallback(nextPage);
-
+    const request = this.useLocalProvider ?
+      this.localProvider(this.keyword.trim(), nextPage, this.localPageSize, this.localSearchOptions()) :
+      this.requestRemoteAppendPage(nextPage, forceReload);
     request.then((result: GalleryListLoadResult) => {
-      this.applyAppendResult(generation, result, nextPage, true);
+      this.applyAppendResult(generation, result, nextPage, !this.useLocalProvider);
     }).catch((error: Error) => {
-      this.applyAppendFailure(generation, error);
+      this.applyAppendFailure(generation, error.message);
     });
+  }
+
+  private requestRemoteAppendPage(nextPage: number, forceReload: boolean): Promise<GalleryListLoadResult> {
+    if (this.nextUrl.length === 0) return this.loadRoutePageWithFallback(nextPage, forceReload);
+    let loadUrl = this.absoluteListUrl(this.nextUrl);
+    if (this.searchMode === ListMode.Tag || this.searchMode === ListMode.Uploader) {
+      const builder = new ListUrlBuilder();
+      builder.category = this.requestCategoryForMode(this.searchMode);
+      if (this.advancedSearchEnabled && this.advanceSearch !== -1) {
+        builder.includeAdvSearchParam = true;
+        builder.advanceSearch = this.advanceSearch;
+        builder.minRating = this.minRating;
+        builder.pageFrom = this.pageFrom;
+        builder.pageTo = this.pageTo;
+      }
+      loadUrl = builder.appendPathSearchParams(loadUrl);
+    }
+    return this.client.loadGalleryListUrl(loadUrl, this.activeSite, this.includeAccountUConfig(), forceReload);
   }
 
   private localSearchOptions(): LocalGallerySearchOptions {
@@ -1046,30 +1079,21 @@ export struct GalleryListScene {
     };
   }
 
-  private loadAppendLocalPage(): void {
-    if (this.appendExhausted) {
-      this.statusText = uiText('All pages loaded');
-      return;
-    }
-    if (this.nextUrl.length === 0 && this.totalPages > 0 && this.pageIndex >= this.totalPages - 1) {
-      this.statusText = uiText('All pages loaded');
-      this.appendExhausted = true;
-      return;
-    }
-    const nextPage = this.pageIndex + 1;
-    this.isLoadingMore = true;
-    const generation = this.listRequestGate.snapshot();
-    this.localProvider(this.keyword.trim(), nextPage, this.localPageSize, this.localSearchOptions())
-      .then((result: GalleryListLoadResult) => {
-      this.applyAppendResult(generation, result, nextPage, false);
-    }).catch((error: Error) => {
-      this.applyAppendFailure(generation, error);
-    });
-  }
-
   private applyAppendResult(generation: number, result: GalleryListLoadResult, nextPage: number,
     remote: boolean): void {
-    if (!this.listRequestGate.isCurrent(generation)) {
+    if (!this.listMounted || !this.listRequestGate.isCurrent(generation)) {
+      return;
+    }
+    const local = !remote || result.url.startsWith('local:');
+    if (!isSuccessfulGalleryPage(result, local)) {
+      this.applyAppendFailure(generation, result.message);
+      return;
+    }
+    const lastPage = isLastGalleryPage(result, nextPage, local);
+    const cursor = result.nextUrl.length > 0 ? this.absoluteListUrl(result.nextUrl, result.url) : '';
+    if (!lastPage && repeatsGalleryPage(this.appendPageSignature, galleryPageSignature(result.galleries), cursor,
+      this.appendCursors)) {
+      this.applyAppendFailure(generation, 'The server returned the same page again');
       return;
     }
     this.requestUrl = result.url;
@@ -1078,17 +1102,28 @@ export struct GalleryListScene {
     if (remote) {
       this.updateFavoriteCategories(result.favoriteCategories);
     }
-    this.galleries = this.galleries.concat(unique);
+    if (unique.length > 0) {
+      this.galleries = this.galleries.concat(unique);
+    }
     this.pageIndex = nextPage;
     if (result.pages > 0) {
       this.totalPages = result.pages;
     }
     this.nextUrl = result.nextUrl;
     this.resultCount = result.resultCount;
-    this.statusText = result.ok || !remote ? result.message : galleryListFailureMessage(result, this.activeSite);
-    this.appendExhausted = this.isAppendExhausted(result, nextPage, unseen.length);
+    this.statusText = result.message;
+    this.appendExhausted = lastPage;
+    this.appendFailureCount = 0;
+    this.rememberAppendPage(result);
     this.isLoadingMore = false;
     this.saveListCache();
+  }
+
+  private rememberAppendPage(result: GalleryListLoadResult): void {
+    this.appendPageSignature = galleryPageSignature(result.galleries);
+    if (result.nextUrl.length > 0) {
+      this.appendCursors.add(this.absoluteListUrl(result.nextUrl, result.url));
+    }
   }
 
   private uniqueAppendGalleries(incoming: GalleryInfo[]): GalleryInfo[] {
@@ -1106,24 +1141,30 @@ export struct GalleryListScene {
     return unique;
   }
 
-  private applyAppendFailure(generation: number, error: Error): void {
-    if (!this.listRequestGate.isCurrent(generation)) {
+  private applyAppendFailure(generation: number, message: string): void {
+    if (!this.listMounted || !this.listRequestGate.isCurrent(generation)) {
       return;
     }
-    this.statusText = 'Load more failed: ' + error.message;
+    const retryIndex = this.appendFailureCount++;
+    if (retryIndex < GALLERY_APPEND_RETRY_DELAYS_MS.length && this.canAppendPage()) {
+      this.scheduleAppendRetry(generation, GALLERY_APPEND_RETRY_DELAYS_MS[retryIndex]);
+      return;
+    }
+    this.statusText = 'Load more failed: ' + message;
     this.isLoadingMore = false;
+    this.appendFailed = true;
     this.saveListCache();
   }
 
-  private async loadRoutePageWithFallback(pageIndex: number): Promise<GalleryListLoadResult> {
+  private async loadRoutePageWithFallback(pageIndex: number, forceReload: boolean = false): Promise<GalleryListLoadResult> {
     const primarySite = effectiveListSite(this.sourceRoute);
     const candidates = this.sourceRoute === GalleryRoute.Favorites ? gallerySiteCandidates(primarySite) :
       [primarySite];
-    let result = await this.loadRoutePage(pageIndex, primarySite);
+    let result = await this.loadRoutePage(pageIndex, primarySite, forceReload);
     this.activeSite = primarySite;
-    if (!result.ok && candidates.length > 1) {
-      const fallback = await this.loadRoutePage(pageIndex, candidates[1]);
-      if (fallback.ok) {
+    if (!isSuccessfulGalleryPage(result, result.url.startsWith('local:')) && candidates.length > 1) {
+      const fallback = await this.loadRoutePage(pageIndex, candidates[1], forceReload);
+      if (isSuccessfulGalleryPage(fallback, fallback.url.startsWith('local:'))) {
         result = fallback;
         this.activeSite = candidates[1];
       }
@@ -1173,7 +1214,7 @@ export struct GalleryListScene {
     return !this.useLocalProvider && localGalleryFilterRoute(this.sourceRoute);
   }
 
-  private loadRoutePage(pageIndex: number, site: GallerySite): Promise<GalleryListLoadResult> {
+  private loadRoutePage(pageIndex: number, site: GallerySite, forceReload: boolean): Promise<GalleryListLoadResult> {
     const requestKeyword = searchKeywordForRequest(this.keyword);
     const hasSearchTags = searchTagTokens(this.keyword).length > 0;
     if (this.sourceRoute === GalleryRoute.Favorites) {
@@ -1185,7 +1226,7 @@ export struct GalleryListScene {
       builder.index = pageIndex;
       builder.favCat = this.favoriteCat;
       this.requestUrl = builder.build(site);
-      return this.client.loadFavoritesList(builder, site);
+      return this.client.loadFavoritesList(builder, site, this.includeAccountUConfig(), forceReload);
     }
 
     const builder = new ListUrlBuilder();
@@ -1217,7 +1258,7 @@ export struct GalleryListScene {
         (builder.advanceSearch === -1 ? 0 : builder.advanceSearch) | ACCOUNT_DEFAULT_FILTER_DISABLE_FLAGS;
     }
     this.requestUrl = builder.build(site);
-    return this.client.loadGalleryList(builder, site, this.includeAccountUConfig());
+    return this.client.loadGalleryList(builder, site, this.includeAccountUConfig(), forceReload);
   }
 
   private async loadLocalFavoritePage(keyword: string, pageIndex: number): Promise<GalleryListLoadResult> {
@@ -1281,6 +1322,7 @@ export struct GalleryListScene {
       pages: result.pages,
       nextPage: result.nextPage,
       nextUrl: result.nextUrl,
+      endReached: result.endReached,
       resultCount: mergedFavoriteResultCount(result.resultCount, local.length),
       galleries: merged,
       favoriteCategories: result.favoriteCategories
@@ -1715,6 +1757,8 @@ export struct GalleryListScene {
   }
 
   private openLocalSearchBar(): void {
+    this.listRequestGate.begin();
+    this.resetAppendState();
     this.localSearchBarVisible = true;
     this.searchSubmitted = false;
     this.galleries = [];
@@ -1781,8 +1825,26 @@ export struct GalleryListScene {
       this.toggleSearchFilterEnabled();
       return;
     }
-    this.accountFilterEnabled = !this.accountFilterEnabled;
     this.fabExpanded = false;
+    this.syncAccountFilterSetting();
+    this.filterSettingsChanged = false;
+    this.filterSettingsVisible = true;
+  }
+
+  private closeFilterSettings(): void {
+    this.filterSettingsVisible = false;
+    if (this.filterSettingsChanged) {
+      this.filterSettingsChanged = false;
+      this.loadListPage(0, false);
+    }
+  }
+
+  private setAccountFilterEnabled(enabled: boolean): void {
+    if (this.accountFilterEnabled === enabled) {
+      return;
+    }
+    this.accountFilterEnabled = enabled;
+    this.filterSettingsChanged = true;
     ehSettingsStore.setValue('use_account_default_filter', this.accountFilterEnabled ? 'On' : 'Off');
     this.statusText = this.accountFilterEnabled ? 'Account filters enabled' : 'Account filters disabled';
     const context = getAbilityContext();
@@ -1793,7 +1855,6 @@ export struct GalleryListScene {
       });
     }
     this.saveListCache();
-    this.loadListPage(0, false);
   }
 
   private toggleSearchFilterEnabled(): void {
@@ -1870,19 +1931,6 @@ export struct GalleryListScene {
     this.detailRequestUrl = detailLink.url;
     this.renderVersion++;
     this.saveNavigationCache();
-  }
-
-  private isAppendExhausted(result: GalleryListLoadResult, loadedPageIndex: number, addedCount: number): boolean {
-    if (addedCount <= 0) {
-      return true;
-    }
-    if (result.nextUrl.length > 0) {
-      return false;
-    }
-    if (result.nextPage >= 0 && result.nextPage !== loadedPageIndex) {
-      return false;
-    }
-    return result.pages <= 0 || loadedPageIndex >= result.pages - 1;
   }
 
   private openDetailByToken(gid: number, token: string): void {
@@ -2301,6 +2349,9 @@ export struct GalleryListScene {
             statusText: this.statusText,
             requestUrl: this.requestUrl,
             isLoadingMore: this.isLoadingMore,
+            appendFailed: this.appendFailed,
+            appendExhausted: this.appendExhausted,
+            appendPageReady: this.appendPageReady,
             galleries: this.galleries,
             onKeywordChange: (value: string) => {
               if (value === this.keyword) {
@@ -2308,6 +2359,8 @@ export struct GalleryListScene {
               }
               this.keyword = value;
               if (this.isSearchResultScene || this.useLocalProvider) {
+                this.listRequestGate.begin();
+                this.resetAppendState();
                 this.searchSubmitted = false;
                 this.galleries = [];
                 this.resultCount = '';
@@ -2451,8 +2504,8 @@ export struct GalleryListScene {
               }
               this.loadListPage(0, this.galleries.length > 0, done);
             },
-            onLoadMore: () => {
-              this.loadAppendPage();
+            onLoadMore: (retryFailed: boolean) => {
+              this.loadAppendPage(retryFailed);
             },
             onToggleActions: () => {
               this.fabExpanded = !this.fabExpanded;
@@ -2597,7 +2650,7 @@ export struct GalleryListScene {
           if ((this.showDetail || this.showBookmarkManager) && !this.showReader) {
             SplitPaneDivider({
               x: this.useSplitLayout() ? this.splitListPaneWidth() : 0,
-              dividerVisible: this.useSplitLayout() && !this.addBookmarkDialogVisible,
+              dividerVisible: this.useSplitLayout() && !this.addBookmarkDialogVisible && !this.filterSettingsVisible,
               dragging: this.splitDragging,
               fadeTransition: this.restoreDetailWithFade,
               onSplitDragStart: () => {
@@ -2699,6 +2752,18 @@ export struct GalleryListScene {
             })
               .zIndex(31)
               .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: Curve.EaseOut }))
+          }
+
+          if (this.filterSettingsVisible) {
+            FilterSettingsDialog({
+              accountFilterEnabled: this.accountFilterEnabled,
+              onAccountFilterChange: (enabled: boolean) => { this.setAccountFilterEnabled(enabled); },
+              onRulesChanged: () => { this.filterSettingsChanged = true; },
+              onError: (message: string) => { this.statusText = message; },
+              onClose: () => { this.closeFilterSettings(); }
+            })
+            .zIndex(40)
+            .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseInOut }))
           }
 
           if (this.showReader) {

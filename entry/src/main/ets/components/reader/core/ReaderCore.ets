@@ -9,9 +9,10 @@ export const READER_MIN_SCALE: number = 0.25;
 export const READER_BASE_SCALE: number = 1;
 export const READER_MAX_SCALE: number = 4;
 export const READER_DOUBLE_TAP_SCALE: number = 2.25;
-export const READER_INERTIA_DURATION: number = 180;
+export const READER_PAN_SETTLE_DURATION: number = 180;
 export const READER_OFFSCREEN_RENDER_SCREEN_COUNT: number = 2;
 const READER_PAN_OVERFLOW_TOLERANCE: number = 2;
+const READER_PAGE_FLICK_SPEED: number = 600; // vp/s
 
 export interface ReaderImageCompleteEvent {
   width: number;
@@ -155,9 +156,8 @@ export class ReaderPreviewModel {
   imageHeight: number = 1;
   centerX: number = 0.5;
   centerY: number = 0.5;
-  disableSwipe: boolean = false;
-  panStartedAtMinX: boolean = false;
-  panStartedAtMaxX: boolean = false;
+  private isPanning: boolean = false;
+  private isPinching: boolean = false;
 
   reset(): void {
     this.currentScale = READER_BASE_SCALE;
@@ -168,9 +168,8 @@ export class ReaderPreviewModel {
     this.lastOffsetY = 0;
     this.centerX = 0.5;
     this.centerY = 0.5;
-    this.disableSwipe = false;
-    this.panStartedAtMinX = false;
-    this.panStartedAtMaxX = false;
+    this.isPanning = false;
+    this.isPinching = false;
   }
 
   setComponentSize(width: number, height: number): void {
@@ -180,8 +179,10 @@ export class ReaderPreviewModel {
     if (height > 0) {
       this.componentHeight = height;
     }
-    this.restrictBoundary();
-    this.commit();
+    if (!this.isPanning) {
+      this.restrictBoundary();
+      this.commit();
+    }
   }
 
   setImageSize(width: number, height: number): void {
@@ -191,18 +192,19 @@ export class ReaderPreviewModel {
     if (height > 0) {
       this.imageHeight = height;
     }
-    this.restrictBoundary();
-    this.commit();
+    if (!this.isPanning) {
+      this.restrictBoundary();
+      this.commit();
+    }
   }
 
   pinchStart(centerX: number, centerY: number): void {
+    this.isPanning = false;
+    this.isPinching = true;
+    this.commit();
     const center = this.evaluateCenter(centerX, centerY);
     this.centerX = center[0];
     this.centerY = center[1];
-    this.lastScale = this.currentScale;
-    this.lastOffsetX = this.currentOffsetX;
-    this.lastOffsetY = this.currentOffsetY;
-    this.disableSwipe = true;
   }
 
   pinchUpdate(scale: number, focusX: number = -1, focusY: number = -1): void {
@@ -223,58 +225,56 @@ export class ReaderPreviewModel {
   }
 
   pinchEnd(): void {
+    this.isPinching = false;
     this.restrictBoundary();
     this.commit();
   }
 
   panStart(): void {
-    this.lastOffsetX = this.currentOffsetX;
-    this.lastOffsetY = this.currentOffsetY;
-    this.lastScale = this.currentScale;
-    const maxX = this.maxOffsetX();
-    this.panStartedAtMinX = maxX > 0 && this.currentOffsetX <= -maxX + 0.5;
-    this.panStartedAtMaxX = maxX > 0 && this.currentOffsetX >= maxX - 0.5;
-    this.disableSwipe = this.canPanHorizontally() && !this.isHorizontalBoundary();
+    if (this.isPinching) {
+      return;
+    }
+    this.isPanning = true;
+    this.commit();
   }
 
   panUpdate(offsetX: number, offsetY: number): void {
-    if (!this.canPan()) {
-      this.disableSwipe = false;
+    if (!this.isPanning) {
       return;
     }
     this.currentOffsetX = this.lastOffsetX + offsetX;
     this.currentOffsetY = this.lastOffsetY + offsetY;
-    this.restrictBoundary();
   }
 
-  panEnd(velocityX: number = 0, velocityY: number = 0): void {
-    if (this.canPan() && (Math.abs(velocityX) > 20 || Math.abs(velocityY) > 20)) {
-      const inertiaX = Math.max(-180, Math.min(180, velocityX * 0.12));
-      const inertiaY = Math.max(-180, Math.min(180, velocityY * 0.12));
-      this.currentOffsetX += inertiaX;
-      this.currentOffsetY += inertiaY;
+  pageTurnDirection(offsetX: number, offsetY: number, velocityX: number): number {
+    if (!this.isPanning) {
+      return 0;
+    }
+    if (Math.abs(velocityX) >= READER_PAGE_FLICK_SPEED) {
+      return Math.sign(velocityX);
+    }
+    if (Math.abs(offsetX) <= Math.abs(offsetY) * 1.15) {
+      return 0;
+    }
+    const direction = Math.sign(offsetX);
+    const draggedX = this.lastOffsetX + offsetX;
+    // Only the part of the drag past the image edge counts toward a page turn.
+    const overshoot = direction * draggedX - this.maxOffsetX();
+    const distance = Math.min(112, Math.max(48, this.componentWidth * 0.16));
+    return overshoot >= distance ? direction : 0;
+  }
+
+  panEnd(cancelled: boolean): void {
+    if (!this.isPanning) {
+      return;
+    }
+    this.isPanning = false;
+    if (cancelled) {
+      this.currentOffsetX = this.lastOffsetX;
+      this.currentOffsetY = this.lastOffsetY;
     }
     this.restrictBoundary();
     this.commit();
-  }
-
-  edgeSwipeDirection(offsetX: number, velocityX: number = 0, offsetY: number = 0, velocityY: number = 0): number {
-    const maxX = this.maxOffsetX();
-    if (maxX <= 0 || !this.isHorizontalGestureIntent(offsetX, velocityX, offsetY, velocityY)) {
-      return 0;
-    }
-    const direction = Math.abs(offsetX) >= 8 ? offsetX : velocityX;
-    const strongDrag = Math.abs(offsetX) >= 14 || Math.abs(velocityX) >= 120;
-    if (!strongDrag) {
-      return 0;
-    }
-    if (direction < 0 && this.panStartedAtMinX && this.currentOffsetX <= -maxX + 0.5) {
-      return -1;
-    }
-    if (direction > 0 && this.panStartedAtMaxX && this.currentOffsetX >= maxX - 0.5) {
-      return 1;
-    }
-    return 0;
   }
 
   toggleDoubleTap(centerX: number, centerY: number): void {
@@ -346,38 +346,15 @@ export class ReaderPreviewModel {
     return Math.round(this.currentScale * 100);
   }
 
-  canHandleLocalPan(): boolean {
-    return this.canPan();
-  }
-
   shouldHandleContinuousImagePan(offsetX: number, velocityX: number): boolean {
     const x = Math.abs(offsetX) >= 1 ? Math.abs(offsetX) : Math.abs(velocityX);
     return this.canPanHorizontally() && x > 0.5;
-  }
-
-  shouldLetSwiperHandlePan(offsetX: number, velocityX: number, offsetY: number = 0, velocityY: number = 0): boolean {
-    if (this.canPanVertically() && !this.isHorizontalGestureIntent(offsetX, velocityX, offsetY, velocityY)) {
-      return false;
-    }
-    const maxX = this.maxOffsetX();
-    const direction = Math.abs(offsetX) >= 1 ? offsetX : velocityX;
-    if (maxX <= 0) {
-      return true;
-    }
-    if (direction < -0.5 && this.currentOffsetX <= -maxX + 0.5) {
-      return true;
-    }
-    if (direction > 0.5 && this.currentOffsetX >= maxX - 0.5) {
-      return true;
-    }
-    return false;
   }
 
   private commit(): void {
     this.lastScale = this.currentScale;
     this.lastOffsetX = this.currentOffsetX;
     this.lastOffsetY = this.currentOffsetY;
-    this.disableSwipe = this.canPanHorizontally() && !this.isHorizontalBoundary();
   }
 
   private clampScale(value: number): number {
@@ -411,35 +388,9 @@ export class ReaderPreviewModel {
     const maxY = this.maxOffsetY();
     this.currentOffsetX = Math.max(-maxX, Math.min(maxX, this.currentOffsetX));
     this.currentOffsetY = Math.max(-maxY, Math.min(maxY, this.currentOffsetY));
-    this.disableSwipe = this.canPanHorizontally() && !this.isHorizontalBoundary();
-  }
-
-  private isHorizontalBoundary(): boolean {
-    const maxX = this.maxOffsetX();
-    if (maxX <= 0) {
-      return true;
-    }
-    return Math.abs(this.currentOffsetX) >= maxX - 0.5;
-  }
-
-  private canPan(): boolean {
-    return this.maxOffsetX() > 0 || this.maxOffsetY() > 0;
   }
 
   private canPanHorizontally(): boolean {
     return this.maxOffsetX() > 0;
-  }
-
-  private canPanVertically(): boolean {
-    return this.maxOffsetY() > 0;
-  }
-
-  private isHorizontalGestureIntent(offsetX: number, velocityX: number = 0, offsetY: number = 0, velocityY: number = 0): boolean {
-    if (!this.canPanVertically()) {
-      return Math.abs(offsetX) > 0.5 || Math.abs(velocityX) > 0.5;
-    }
-    const x = Math.abs(offsetX) >= 1 ? Math.abs(offsetX) : Math.abs(velocityX);
-    const y = Math.abs(offsetY) >= 1 ? Math.abs(offsetY) : Math.abs(velocityY);
-    return x > 0.5 && x >= y * 1.15;
   }
 }

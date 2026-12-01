@@ -1,11 +1,13 @@
 import {
   http,
 } from '@kit.NetworkKit';
+import { NetworkRequestTrace, networkRequestDiagnostics } from './NetworkRequestDiagnostics';
 
 const ACTIVE_HTTP_REQUESTS: http.HttpRequest[] = [];
 const RETIRED_HTTP_REQUESTS: http.HttpRequest[] = [];
 const IDLE_HTTP_REQUESTS: http.HttpRequest[] = [];
 const VOLATILE_HTTP_REQUESTS: http.HttpRequest[] = [];
+const HTTP_REQUEST_TRACES: Map<http.HttpRequest, NetworkRequestTrace> = new Map();
 const HTTP_REQUEST_CLEANUP_QUIET_MS: number = 30000;
 const HTTP_REQUEST_CLEANUP_STEP_MS: number = 500;
 const MAX_IDLE_HTTP_REQUESTS: number = 6;
@@ -14,7 +16,7 @@ let cleanupTimer: number = -1;
 let activityGeneration: number = 0;
 let lastActivityAt: number = 0;
 
-export function acquireHttpRequest(): http.HttpRequest {
+export function acquireHttpRequest(source: string = 'app'): http.HttpRequest {
   const request = http.createHttp();
   activityGeneration++;
   lastActivityAt = Date.now();
@@ -24,6 +26,10 @@ export function acquireHttpRequest(): http.HttpRequest {
     ACTIVE_HTTP_REQUESTS.push(request);
   }
   cancelCleanupTimer();
+  if (networkRequestDiagnostics.enabled()) {
+    HTTP_REQUEST_TRACES.set(request, new NetworkRequestTrace('networkkit-http'));
+    recordHttpStage(request, 'acquire', ' source=' + source);
+  }
   return request;
 }
 
@@ -41,6 +47,7 @@ export function releaseHttpRequest(request: http.HttpRequest): void {
   if (RETIRED_HTTP_REQUESTS.indexOf(request) < 0) {
     RETIRED_HTTP_REQUESTS.push(request);
   }
+  recordHttpStage(request, 'retire');
   scheduleCleanup(HTTP_REQUEST_CLEANUP_QUIET_MS);
 }
 
@@ -67,6 +74,15 @@ export function cancelHttpRequest(request: http.HttpRequest): void {
   lastActivityAt = Date.now();
   if (ACTIVE_HTTP_REQUESTS.indexOf(request) >= 0) {
     cancelCleanupTimer();
+    recordHttpStage(request, 'cancel-requested');
+  }
+}
+
+export function recordHttpStage(request: http.HttpRequest, stage: string, details: string = ''): void {
+  const trace = HTTP_REQUEST_TRACES.get(request);
+  if (trace !== undefined && networkRequestDiagnostics.enabled()) {
+    trace.record(stage, ' active=' + ACTIVE_HTTP_REQUESTS.length.toString() +
+      ' retired=' + RETIRED_HTTP_REQUESTS.length.toString() + details);
   }
 }
 
@@ -126,9 +142,14 @@ function cleanupRetiredRequest(): void {
   }
   const request = RETIRED_HTTP_REQUESTS.shift();
   if (request !== undefined) {
+    recordHttpStage(request, 'destroy-start');
     try {
       request.destroy();
+      recordHttpStage(request, 'destroyed');
     } catch (_error) {
+      recordHttpStage(request, 'destroy-failed');
+    } finally {
+      HTTP_REQUEST_TRACES.delete(request);
     }
   }
   if (RETIRED_HTTP_REQUESTS.length > 0 || IDLE_HTTP_REQUESTS.length > 0) {

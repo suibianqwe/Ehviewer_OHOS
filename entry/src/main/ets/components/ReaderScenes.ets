@@ -92,7 +92,7 @@ import {
 } from '../shared/EhUiStyle';
 import {
   READER_BASE_SCALE,
-  READER_INERTIA_DURATION,
+  READER_PAN_SETTLE_DURATION,
   READER_MAX_SCALE,
   READER_MIN_SCALE,
   READER_OFFSCREEN_RENDER_SCREEN_COUNT,
@@ -197,7 +197,6 @@ export struct ReaderScene {
   @State readerSafeBottomPx: number = 0;
   @State @Watch('onAutoTransferPlayingChange') autoTransferPlaying: boolean = false;
   @State currentIndex: number = 0;
-  @State isDisableSwipe: boolean = false;
   @State zoomPercent: number = 100;
   @State fixedScale: number = READER_BASE_SCALE;
   @State continuousOffsetX: number = 0;
@@ -815,12 +814,12 @@ export struct ReaderScene {
     const pageGroupChanged = targetIndex !== this.currentIndex;
     if (pageGroupChanged) {
       this.resetPairedViewport();
-      this.isDisableSwipe = false;
       this.zoomPercent = this.isFixedScaleMode() ? Math.round(this.fixedScale * 100) : 100;
     }
     this.currentIndex = targetIndex;
-    this.sliderLiveIndex = this.clampReaderPageIndex(this.currentIndex);
-    this.sliderDragging = false;
+    if (!this.sliderDragging) {
+      this.sliderLiveIndex = this.clampReaderPageIndex(this.currentIndex);
+    }
     this.imageActionsVisible = false;
     this.scheduleAutoTransfer();
     this.syncReaderPageIndexSource();
@@ -1052,7 +1051,9 @@ export struct ReaderScene {
     }
     this.resetPairedViewport();
     this.currentIndex = anchor;
-    this.sliderLiveIndex = anchor;
+    if (!this.sliderDragging) {
+      this.sliderLiveIndex = anchor;
+    }
     this.imageActionPageIndex = anchor;
   }
 
@@ -2642,19 +2643,31 @@ export struct ReaderScene {
     return (this.sliderLiveIndex + 1).toString();
   }
 
-  private jumpTo(value: number): void {
+  private onProgressSliderChange(value: number, mode: SliderChangeMode): void {
+    this.clearSliderTimer();
+    this.sliderDragging = mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving;
+    this.sliderLiveIndex = this.clampReaderPageIndex(value);
+    this.stopAutoTransferPlayback();
+    this.jumpTo(value, false);
+    if (!this.sliderDragging) {
+      this.scheduleSliderHide();
+    }
+  }
+
+  private jumpTo(value: number, smooth: boolean = true): void {
     if (this.totalPages <= 0) {
       return;
     }
     const target = this.pageGroupAnchorForPageIndex(Math.max(0, Math.min(this.totalPages - 1, Math.round(value))));
-    this.sliderLiveIndex = target;
+    if (!this.sliderDragging) {
+      this.sliderLiveIndex = target;
+    }
     if (target === this.currentIndex) {
       return;
     }
     this.resetPairedViewport();
     this.resetActiveImageSize();
     this.currentIndex = target;
-    this.isDisableSwipe = false;
     this.zoomPercent = this.isFixedScaleMode() ? Math.round(this.fixedScale * 100) : 100;
     this.imageActionsVisible = false;
     this.syncPairedViewport(target);
@@ -2662,10 +2675,10 @@ export struct ReaderScene {
       this.scheduleAutoTransfer();
     }
     if (this.isContinuousVerticalMode()) {
-      this.scheduleContinuousPageSync(target, true);
+      this.scheduleContinuousPageSync(target, smooth);
     } else {
       try {
-        this.swiperController.changeIndex(this.visualIndexForPageIndex(target), true);
+        this.swiperController.changeIndex(this.visualIndexForPageIndex(target), smooth);
       } catch (e) {}
     }
     this.onJump(target);
@@ -2773,7 +2786,6 @@ export struct ReaderScene {
     this.resetActiveImageSize();
     this.currentIndex = index;
     this.scheduleImageProcessingPrefetch();
-    this.isDisableSwipe = false;
     this.zoomPercent = this.isFixedScaleMode() ? Math.round(this.fixedScale * 100) : 100;
     this.imageActionsVisible = false;
     this.syncPairedViewport(index);
@@ -2814,7 +2826,9 @@ export struct ReaderScene {
       return;
     }
     this.currentIndex = pageIndex;
-    this.sliderLiveIndex = pageIndex;
+    if (!this.sliderDragging) {
+      this.sliderLiveIndex = pageIndex;
+    }
     this.scheduleImageProcessingPrefetch();
     this.onJump(pageIndex);
   }
@@ -3006,7 +3020,6 @@ export struct ReaderScene {
     if (index !== this.currentIndex || this.pairedViewportIndex !== index) {
       return;
     }
-    this.isDisableSwipe = this.pairedImageModel.disableSwipe;
     this.zoomPercent = this.pairedImageModel.zoomPercent();
   }
 
@@ -3027,16 +3040,6 @@ export struct ReaderScene {
       return this.swiperReversed ? index + 1 : index;
     }
     return this.swiperReversed ? index : index + 1;
-  }
-
-  private shouldLetSwiperHandlePairedPan(event: BaseGestureEvent): boolean {
-    const panEvent = event as PanGestureEvent;
-    return this.pairedImageModel.shouldLetSwiperHandlePan(
-      panEvent.offsetX,
-      panEvent.velocityX,
-      panEvent.offsetY,
-      panEvent.velocityY
-    );
   }
 
   private pairedTouchX(event: TouchEvent): number {
@@ -3171,7 +3174,6 @@ export struct ReaderScene {
       hdrPriority: Math.abs(this.visualIndexForPageIndex(index) - this.visualIndexForPageIndex(this.currentIndex)),
       firstTranslation: index === this.currentIndex ? this.readerTranslationForPage(index) : null,
       secondTranslation: index === this.currentIndex ? this.readerTranslationForPage(index + 1) : null,
-      allowEdgeSwipe: !this.swiperVertical,
       readerBackgroundColorValue: this.currentReaderBackgroundColor(),
       command: this.viewportCommand,
       commandVersion: this.viewportCommandVersion,
@@ -3194,9 +3196,6 @@ export struct ReaderScene {
       onImageLongPress: (offset: number) => {
         if (index === this.currentIndex) this.showImageActions(index + offset);
       },
-      onSwipeLockChange: (locked: boolean) => {
-        if (index === this.currentIndex) this.isDisableSwipe = locked;
-      },
       onZoomChange: (percent: number) => {
         if (index === this.currentIndex) this.zoomPercent = percent;
       },
@@ -3209,12 +3208,18 @@ export struct ReaderScene {
         this.rememberPageImageSize(index + offset, width, height);
         if (index + offset === this.currentIndex) this.onActiveImageSizeChange(width, height);
       },
-      onEdgeSwipe: (direction: number) => {
-        if (index === this.currentIndex) this.jumpByVisualDirection(direction);
+      onPageSwipe: (direction: number) => {
+        if (index === this.currentIndex) this.animatePageSwipe(direction);
       }
     })
       .width('100%')
       .height('100%')
+  }
+
+  private settlePairedPan(cancelled: boolean): void {
+    this.getUIContext().animateTo({ duration: READER_PAN_SETTLE_DURATION, curve: Curve.EaseOut }, () => {
+      this.pairedImageModel.panEnd(cancelled);
+    });
   }
 
   @Builder
@@ -3236,32 +3241,20 @@ export struct ReaderScene {
             PanGesture({ fingers: 1, distance: 3 })
               .onActionStart(() => {
                 this.pairedImageModel.panStart();
-                this.reportPairedViewportState(this.currentIndex);
               })
               .onActionUpdate((event: GestureEvent) => {
                 this.pairedImageModel.panUpdate(event.offsetX, event.offsetY);
-                this.reportPairedViewportState(this.currentIndex);
               })
               .onActionEnd((event: GestureEvent) => {
-                const edgeDirection = this.pairedImageModel.edgeSwipeDirection(
-                  event.offsetX,
-                  event.velocityX,
-                  event.offsetY,
-                  event.velocityY
-                );
-                this.getUIContext().animateTo({ duration: READER_INERTIA_DURATION, curve: Curve.EaseOut }, () => {
-                  this.pairedImageModel.panEnd(event.velocityX, event.velocityY);
-                  this.reportPairedViewportState(this.currentIndex);
-                });
-                if (edgeDirection !== 0) {
-                  this.jumpByVisualDirection(edgeDirection);
+                const direction = this.pairedImageModel.pageTurnDirection(event.offsetX, event.offsetY, event.velocityX);
+                this.pairedImageModel.panUpdate(event.offsetX, event.offsetY);
+                this.settlePairedPan(false);
+                if (direction !== 0 && this.pairedGestureReady()) {
+                  this.animatePageSwipe(direction);
                 }
               })
               .onActionCancel(() => {
-                this.getUIContext().animateTo({ duration: READER_INERTIA_DURATION, curve: Curve.EaseOut }, () => {
-                  this.pairedImageModel.panEnd();
-                  this.reportPairedViewportState(this.currentIndex);
-                });
+                this.settlePairedPan(true);
               }),
             PinchGesture({ fingers: 2, distance: 1 })
               .onActionStart((event: GestureEvent) => {
@@ -3282,15 +3275,8 @@ export struct ReaderScene {
               })
         )
       )
-      .onGestureJudgeBegin((gestureInfo: GestureInfo, event: BaseGestureEvent) => {
-        if (!this.pairedGestureReady()) {
-          return GestureJudgeResult.REJECT;
-        }
-        if (gestureInfo.type === GestureControl.GestureType.DRAG) {
-          return GestureJudgeResult.REJECT;
-        }
-        if (gestureInfo.type === GestureControl.GestureType.PAN_GESTURE &&
-          this.shouldLetSwiperHandlePairedPan(event)) {
+      .onGestureJudgeBegin((gestureInfo: GestureInfo) => {
+        if (!this.pairedGestureReady() || gestureInfo.type === GestureControl.GestureType.DRAG) {
           return GestureJudgeResult.REJECT;
         }
         return GestureJudgeResult.CONTINUE;
@@ -3422,7 +3408,7 @@ export struct ReaderScene {
         .duration(isHarmonyUiStyle() ? 220 : 180)
         .curve(Curve.EaseOut)
         .effectMode(EdgeEffect.None)
-        .disableSwipe(this.isDisableSwipe || this.pairedJoining)
+        .disableSwipe(true)
         .onChange((index: number) => {
           this.onSwiperChange(index);
         })
@@ -3502,18 +3488,7 @@ export struct ReaderScene {
             this.hideSliderAndStopPlayback();
           },
           onSliderChange: (value: number, mode: SliderChangeMode) => {
-            this.clearSliderTimer();
-            this.sliderLiveIndex = this.clampReaderPageIndex(value);
-            this.sliderDragging = mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving;
-            if (mode === SliderChangeMode.End) {
-              this.stopAutoTransferPlayback();
-              this.jumpTo(value);
-              this.scheduleSliderHide();
-            } else if (mode === SliderChangeMode.Click) {
-              this.stopAutoTransferPlayback();
-              this.jumpTo(value);
-              this.scheduleSliderHide();
-            }
+            this.onProgressSliderChange(value, mode);
           },
           onTrackWidthChange: (width: number) => {
             this.sliderTrackWidth = width;
@@ -3866,12 +3841,21 @@ export struct ReaderScene {
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 
-  private jumpByVisualDirection(direction: number): void {
-    if (direction === 0 || this.totalPages <= 0) {
+  private animatePageSwipe(direction: number): void {
+    if (direction === 0 || !this.readerWindowActive || this.readerControlOverlayVisible() ||
+      this.swiperAnimating || this.swiperSourceSyncTarget >= 0) {
       return;
     }
     const visualIndex = this.visualIndexForPageIndex(this.currentIndex);
     const targetVisualIndex = visualIndex + (direction < 0 ? 1 : -1);
-    this.jumpTo(this.pageIndexForVisualIndex(targetVisualIndex));
+    if (targetVisualIndex < 0 || targetVisualIndex >= this.readerPageIndexesSource.totalCount()) {
+      return;
+    }
+    // Let the Swiper complete its transition before onChange updates the bound index.
+    if (direction < 0) {
+      this.swiperController.showNext();
+    } else {
+      this.swiperController.showPrevious();
+    }
   }
 }

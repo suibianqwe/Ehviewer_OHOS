@@ -17,6 +17,7 @@ export interface GalleryListParseResult {
   pages: number;
   nextPage: number;
   nextUrl: string;
+  endReached: boolean;
   resultCount: string;
   galleries: GalleryInfo[];
   favoriteCategories: FavoriteCategoryInfo[];
@@ -60,15 +61,20 @@ export function parseGalleryList(body: string): GalleryListParseResult {
     }
   }
 
+  const nextUrl = parseNextUrl(body);
+  const warning = galleries.length === 0 ? parseWarning(body) : '';
   return {
     displayMode: displayMode,
     pages: parsePages(body),
-    nextPage: parseNextPage(body),
-    nextUrl: parseNextUrl(body),
+    nextPage: parseNextPage(nextUrl),
+    nextUrl: nextUrl,
+    endReached: nextUrl.length === 0 &&
+      (warning === 'No hits found' || warning === 'No watched tags' ||
+        (galleries.length > 0 && hasDisabledNextControl(body))),
     resultCount: parseResultCount(body),
     galleries: galleries,
     favoriteCategories: parseFavoriteCategories(body),
-    warning: galleries.length === 0 ? parseWarning(body) : ''
+    warning: warning
   };
 }
 
@@ -656,10 +662,7 @@ function parsePages(body: string): number {
     if (body.indexOf('No hits found') >= 0) {
       return 0;
     }
-    if (body.indexOf('Jump/Seek') >= 0 || parseNextUrl(body).length > 0) {
-      return -1;
-    }
-    return 1;
+    return -1;
   }
 
   const numbers: number[] = [];
@@ -669,30 +672,56 @@ function parsePages(body: string): number {
     numbers.push(parseIntSafe(match[1], 0));
     match = pattern.exec(pager[0]);
   }
-  return numbers.length === 0 ? 1 : numbers[numbers.length - 1];
+  return numbers.length === 0 ? -1 : numbers[numbers.length - 1];
 }
 
-function parseNextPage(body: string): number {
-  const nextUrl = parseNextUrl(body);
-  const match = NEXT_PAGE_PATTERN.exec(nextUrl.length > 0 ? nextUrl : body);
+function parseNextPage(nextUrl: string): number {
+  const match = NEXT_PAGE_PATTERN.exec(nextUrl);
   return match === null ? -1 : parseIntSafe(match[1], -1);
 }
 
 function parseNextUrl(body: string): string {
   const anchorPattern = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  let fallback = '';
+  let hasNamedNext = false;
   let match: RegExpExecArray | null = anchorPattern.exec(body);
   while (match !== null) {
-    const anchor = match[0];
+    const anchor = match[1];
     const id = parseAttribute(anchor, 'id').toLowerCase();
     const href = parseAttribute(anchor, 'href');
     const text = cleanText(match[2]).toLowerCase();
-    if (href.length > 0 && href !== '#' && href.indexOf('javascript:') !== 0 &&
-      (id === 'unext' || text === '>' || text === 'next')) {
-      return href;
+    const namedNext = id === 'unext' || id === 'dnext';
+    hasNamedNext = hasNamedNext || namedNext;
+    if (galleryNextHrefIsUsable(href) && !nextControlIsDisabled(anchor)) {
+      if (namedNext) return href;
+      if (fallback.length === 0 && (text === '>' || text === 'next')) fallback = href;
     }
     match = anchorPattern.exec(body);
   }
-  return '';
+  return hasNamedNext ? '' : fallback;
+}
+
+function galleryNextHrefIsUsable(href: string): boolean {
+  return href.length > 0 && !href.startsWith('#') && !href.toLowerCase().startsWith('javascript:');
+}
+
+function nextControlIsDisabled(attributes: string): boolean {
+  return parseAttribute(attributes, 'aria-disabled').toLowerCase() === 'true' ||
+    hasClass(parseAttribute(attributes, 'class'), 'ptdd') || /(?:^|\s)disabled(?:\s|=|$)/i.test(attributes);
+}
+
+function hasDisabledNextControl(body: string): boolean {
+  const nextControls = /<(?:a|span|td|button)\b([^>]*\bid\s*=\s*["'](?:unext|dnext)["'][^>]*)>/gi;
+  let match = nextControls.exec(body);
+  while (match !== null) {
+    const attributes = match[1];
+    if (nextControlIsDisabled(attributes) ||
+      (!galleryNextHrefIsUsable(parseAttribute(attributes, 'href')) && parseAttribute(attributes, 'onclick').length === 0)) {
+      return true;
+    }
+    match = nextControls.exec(body);
+  }
+  return false;
 }
 
 function parseResultCount(body: string): string {

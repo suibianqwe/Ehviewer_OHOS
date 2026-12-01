@@ -227,6 +227,10 @@ export class ListUrlBuilder {
     return params;
   }
 
+  appendPathSearchParams(url: string): string {
+    return buildUrl(url, this.buildPathSearchParams());
+  }
+
   private appendAdvanceParams(params: QueryParam[]): void {
     if (this.advanceSearch === -1) {
       return;

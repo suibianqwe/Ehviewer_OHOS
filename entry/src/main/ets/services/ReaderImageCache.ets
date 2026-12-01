@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { http } from '@kit.NetworkKit';
 import { ehCookieStore } from './EhCookieStore';
@@ -17,7 +18,8 @@ import {
 } from './EhNetworkConfig';
 import { ehSettingsStore } from './EhSettingsStore';
 import { hathQualityStore } from './HathQualityStore';
-import { cancelHttpRequest, retireHttpRequest, acquireHttpRequest, markHttpRequestVolatile } from './HttpRequestLifecycle';
+import { cancelHttpRequest, retireHttpRequest, acquireHttpRequest, markHttpRequestVolatile,
+  recordHttpStage } from './HttpRequestLifecycle';
 import { ReaderImageDemand, readerImageRequestControl, READER_VISIBLE_IMAGE_PRIORITY,
   READER_PREFETCH_IMAGE_PRIORITY } from './ReaderImageRequestControl';
 import { readerCancellableImageTransfer, supportsCancellableReaderTransfer } from './ReaderCancellableImageTransfer';
@@ -440,7 +442,7 @@ export class ReaderImageCache {
         }
         result = { statusCode: response.statusCode, path: finalPath };
       } else {
-        request = acquireHttpRequest();
+        request = acquireHttpRequest('reader-image');
         if (plan.fronted) {
           markHttpRequestVolatile(request);
         }
@@ -453,7 +455,9 @@ export class ReaderImageCache {
           }
         });
         activeRequest = registerActiveImageRequest(request, priority, demand);
+        recordHttpStage(request, 'fetch-start', ' doh=' + (options.dnsOverHttps !== undefined).toString());
         const response = await request.request(plan.url, options);
+        recordHttpStage(request, 'fetch-complete', ' status=' + response.responseCode.toString());
         if (activeRequest.cancelRequested) {
           throw new Error('Reader image request cancelled');
         }
@@ -489,6 +493,10 @@ export class ReaderImageCache {
       }
       return savedPath;
     } catch (error) {
+      if (request !== null) {
+        const code = (error as BusinessError).code;
+        recordHttpStage(request, 'failed', ' code=' + (typeof code === 'number' ? code.toString() : 'none'));
+      }
       if (demand !== undefined && demand.cancelled) {
         // Navigation cancellation is not a network/server quality failure.
         outcomeRecorded = true;

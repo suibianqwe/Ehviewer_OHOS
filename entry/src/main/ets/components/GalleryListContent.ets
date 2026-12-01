@@ -125,6 +125,7 @@ import {
   ThumbnailImageSize,
   normalizeGalleryListScrollOffset,
 } from './GalleryListSupport';
+import { isWithinGalleryAppendRange } from '../services/GalleryListPagination';
 import {
   GalleryHomeNavBarHost,
   GallerySearchNavBarHost,
@@ -168,7 +169,10 @@ export struct GalleryListContent {
   @Prop canRandom: boolean = false;
   @Prop statusText: string = '';
   @Prop requestUrl: string = '';
-  @Prop isLoadingMore: boolean = false;
+  @Prop @Watch('queueAutoAppendCheck') isLoadingMore: boolean = false;
+  @Prop @Watch('queueAutoAppendCheck') appendPageReady: boolean = false;
+  @Prop appendFailed: boolean = false;
+  @Prop appendExhausted: boolean = false;
   @Prop @Watch('onGalleriesChanged') galleries: GalleryInfo[] = [];
   @Prop @Watch('onLayoutWidthHintChanged') layoutWidthHint: number = 0;
   @Prop @Watch('onScrollReset') scrollResetVersion: number = 0;
@@ -214,7 +218,7 @@ export struct GalleryListContent {
   };
   onRefresh: () => void = () => {
   };
-  onLoadMore: () => void = () => {
+  onLoadMore: (retryFailed: boolean) => void = (_retryFailed: boolean) => {
   };
   onToggleActions: () => void = () => {
   };
@@ -266,7 +270,6 @@ export struct GalleryListContent {
   private searchTagEndScrollRequest: number = 0;
   private searchTagEndScrollPending: boolean = false;
   private cardScrollAnchor: GalleryCardScrollAnchor = new GalleryCardScrollAnchor();
-  private loadMorePending: boolean = false;
   private lastLoadMoreOffsetCheck: number = 0;
   private topSpacerIndexesCache: number[] = [];
   private topSpacerIndexesCacheColumns: number = -1;
@@ -279,6 +282,7 @@ export struct GalleryListContent {
   private previousGalleryGids: number[] = [];
   private hasRenderedGalleries: boolean = false;
   private lastVisibleGalleryIndex: number = -1;
+  private autoAppendTimer: number = -1;
   private toolbarOffsetY: number = 0;
   @State private toolbarOffsetBinding: GalleryToolbarOffsetBinding = new GalleryToolbarOffsetBinding();
 
@@ -322,6 +326,7 @@ export struct GalleryListContent {
 
   onPageChanged(): void {
     this.syncPageJumpDraft();
+    this.queueAutoAppendCheck();
   }
 
   onSearchKeywordChanged(): void {
@@ -336,6 +341,7 @@ export struct GalleryListContent {
 
   onGalleriesChanged(): void {
     this.applyGalleriesToSource();
+    this.queueAutoAppendCheck();
     this.translationVisibleItems = [];
     this.translationVisibleStart = -1;
     this.translationVisibleEnd = -1;
@@ -617,6 +623,10 @@ export struct GalleryListContent {
   }
 
   aboutToDisappear(): void {
+    if (this.autoAppendTimer >= 0) {
+      clearTimeout(this.autoAppendTimer);
+      this.autoAppendTimer = -1;
+    }
     this.searchTagEndScrollRequest++;
     this.searchTagEndScrollPending = false;
     this.cardScrollAnchor.clear();
@@ -846,17 +856,32 @@ export struct GalleryListContent {
     });
   }
 
-  private triggerLoadMoreIfNear(last: number): void {
-    if (this.isLoadingMore || this.loadMorePending) {
-      return;
+  private canAutoAppend(): boolean {
+    return this.appendPageReady && !this.isLoadingMore && !this.appendFailed && !this.appendExhausted &&
+      !this.shouldShowSearchSuggestions();
+  }
+
+  private autoAppendAtEnd(): void {
+    if (this.canAutoAppend()) {
+      this.onLoadMore(false);
     }
-    if (this.galleries.length > 0 && last >= this.galleries.length - 24) {
-      this.loadMorePending = true;
-      this.onLoadMore();
-      // Reset local guard after one frame so rapid scroll events don't queue duplicates
-      setTimeout(() => {
-        this.loadMorePending = false;
-      }, 500);
+  }
+
+  queueAutoAppendCheck(): void {
+    if (!this.canAutoAppend() || this.autoAppendTimer >= 0) return;
+    // Wait for the list to lay out the filtered items and restore its offset.
+    this.autoAppendTimer = setTimeout(() => {
+      this.autoAppendTimer = -1;
+      if (this.canAutoAppend()) {
+        this.triggerLoadMoreByOffset(normalizeGalleryListScrollOffset(this.listScroller.currentOffset().yOffset));
+      }
+    }, 250);
+  }
+
+  private retryAppendAfterSwipe(): void {
+    if (this.appendFailed && !this.isLoadingMore &&
+      (this.galleries.length === 0 || this.listScroller.isAtEnd())) {
+      this.onLoadMore(true);
     }
   }
 
@@ -868,10 +893,12 @@ export struct GalleryListContent {
       galleryDetailCardHeight();
     return this.searchResultStripHeight() + rows * cardHeight +
       Math.max(0, rows - 1) * this.galleryCardGap() +
-      this.expandedTitleContentInset() + this.galleryCardGap() * 2 + (this.isLoadingMore ? 40 : 0);
+      this.expandedTitleContentInset() + this.galleryCardGap() * 2 +
+      (this.isLoadingMore || this.appendFailed || this.appendExhausted ? 44 : 0);
   }
 
   private triggerLoadMoreByOffset(offset: number): void {
+    if (!this.canAutoAppend()) return;
     const viewportHeight = this.listViewportHeight();
     if (viewportHeight <= 0) {
       return;
@@ -884,9 +911,8 @@ export struct GalleryListContent {
         return;
       }
     }
-    const remaining = this.estimateContentHeight() - offset - viewportHeight;
-    if (remaining <= Math.max(viewportHeight * 2.5, 1500)) {
-      this.triggerLoadMoreIfNear(this.galleries.length);
+    if (isWithinGalleryAppendRange(this.estimateContentHeight(), offset, viewportHeight)) {
+      this.onLoadMore(false);
     }
   }
 
@@ -1484,7 +1510,17 @@ export struct GalleryListContent {
           Text(uiText('Loading...')).fontSize(12).fontColor(themePlaceholderColor()).margin({ left: 6 })
         }
         .width('100%')
-        .height(40)
+        .height(44)
+        .justifyContent(FlexAlign.Center)
+      } else if (this.appendFailed || this.appendExhausted) {
+        Row() {
+          Text(uiText(this.appendFailed ? 'Loading failed. Swipe up to retry' : 'Reached the last page'))
+            .fontSize(13)
+            .fontColor(themePlaceholderColor())
+            .textAlign(TextAlign.Center)
+        }
+        .width('100%')
+        .height(44)
         .justifyContent(FlexAlign.Center)
       }
       Row()
@@ -1505,16 +1541,22 @@ export struct GalleryListContent {
           this.searchSuggestionPlaceholder()
         }
       } else if (this.galleries.length === 0) {
-        ListItem() {
-          GalleryListStateView({
-            statusText: this.statusText,
-            requestUrl: this.requestUrl,
-            onRefresh: this.onRefresh
-          })
-            .width('100%')
-            .height('100%')
+        if (this.isLoadingMore || this.appendFailed || this.appendExhausted) {
+          ListItem() {
+            this.galleryListFooter()
+          }
+        } else {
+          ListItem() {
+            GalleryListStateView({
+              statusText: this.statusText,
+              requestUrl: this.requestUrl,
+              onRefresh: this.onRefresh
+            })
+              .width('100%')
+              .height('100%')
+          }
+          .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseInOut }))
         }
-        .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseInOut }))
       } else {
         ListItemGroup({
           header: this.galleryListEdgeSpacer(),
@@ -1555,10 +1597,11 @@ export struct GalleryListContent {
       this.rememberListOffset(normalizeGalleryListScrollOffset(this.listScroller.currentOffset().yOffset));
     })
     .onReachEnd(() => {
-      if (!this.shouldShowSearchSuggestions()) {
-        this.triggerLoadMoreIfNear(this.galleries.length);
-      }
+      this.autoAppendAtEnd();
     })
+    .parallelGesture(PanGesture({ direction: PanDirection.Up, distance: 24 }).onActionEnd(() => {
+      this.retryAppendAfterSwipe();
+    }))
   }
 
   @Builder
@@ -1618,8 +1661,11 @@ export struct GalleryListContent {
       this.rememberListOffset(normalizeGalleryListScrollOffset(this.listScroller.currentOffset().yOffset));
     })
     .onReachEnd(() => {
-      this.triggerLoadMoreIfNear(this.galleries.length);
+      this.autoAppendAtEnd();
     })
+    .parallelGesture(PanGesture({ direction: PanDirection.Up, distance: 24 }).onActionEnd(() => {
+      this.retryAppendAfterSwipe();
+    }))
   }
 
   private prefetchGalleryThumbnail(gallery: GalleryInfo): void {
@@ -1736,6 +1782,7 @@ export struct GalleryListContent {
         const h = newArea.height as number;
         if (h > 0 && !Number.isNaN(h)) {
           this.viewportHeight = h;
+          this.queueAutoAppendCheck();
         }
       })
 

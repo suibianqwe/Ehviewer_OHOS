@@ -12,7 +12,97 @@ export const FILTER_MODE_TITLE: number = 0;
 export const FILTER_MODE_UPLOADER: number = 1;
 export const FILTER_MODE_TAG: number = 2;
 export const FILTER_MODE_RATING: number = 4;
+export const FILTER_MODE_PAGES: number = 5;
 export const FILTER_RULE_REVISION_KEY: string = 'eh_filter_rule_revision';
+
+const PAGE_RULE_PATTERN: RegExp = /^(?:(<=|>=|<|>|=)\s*)?(\d+)(?:\s*-\s*(\d+))?$/;
+const PAGE_RANGE_PATTERN: RegExp = /^(\d*)\.\.(\d*)$/;
+
+export interface PageFilterRange {
+  minimum: string;
+  maximum: string;
+}
+
+export function encodePageFilterRange(minimum: string, maximum: string): string | null {
+  const lower = minimum.trim();
+  const upper = maximum.trim();
+  if (!/^\d*$/.test(lower) || !/^\d*$/.test(upper)) return null;
+  const min = lower.length > 0 ? Number(lower) : 0;
+  const max = upper.length > 0 ? Number(upper) : 0;
+  if ((lower.length > 0 && (!Number.isSafeInteger(min) || min < 1)) ||
+    (upper.length > 0 && (!Number.isSafeInteger(max) || max < 1)) ||
+    (min > 0 && max > 0 && min > max)) return null;
+  if (min === 0 && max === 0) return '';
+  return (min > 0 ? min.toString() : '') + '..' + (max > 0 ? max.toString() : '');
+}
+
+export function isPageRangeRule(rule: FilterRule): boolean {
+  return rule.mode === FILTER_MODE_PAGES && PAGE_RANGE_PATTERN.test(rule.text);
+}
+
+export function pageFilterRange(rules: FilterRule[]): PageFilterRange {
+  let minimum = 0;
+  let maximum = 0;
+  for (const rule of rules) {
+    if (rule.mode !== FILTER_MODE_PAGES || !rule.enabled) continue;
+    const match = PAGE_RANGE_PATTERN.exec(rule.text);
+    if (match === null) continue;
+    minimum = Math.max(minimum, Number(match[1]));
+    const upper = Number(match[2]);
+    if (upper > 0) {
+      maximum = maximum === 0 ? upper : Math.min(maximum, upper);
+    }
+  }
+  return { minimum: minimum === 0 ? '' : minimum.toString(), maximum: maximum === 0 ? '' : maximum.toString() };
+}
+
+interface PageFilterCondition {
+  operator: string;
+  first: number;
+  last: number;
+}
+
+function parsePageFilterRule(text: string): PageFilterCondition | null {
+  const match = PAGE_RULE_PATTERN.exec(text.trim().replace(/≤/g, '<=').replace(/≥/g, '>=')
+    .replace(/[–—]/g, '-').replace(/＜/g, '<').replace(/＞/g, '>').replace(/＝/g, '='));
+  if (match === null) return null;
+  const operator = match[1] ?? '';
+  const first = Number(match[2]);
+  const last = match[3] === undefined ? 0 : Number(match[3]);
+  if (!Number.isSafeInteger(first) || first < 1) return null;
+  if (match[3] !== undefined && (operator.length > 0 || !Number.isSafeInteger(last) || last < first)) return null;
+  return { operator: operator, first: first, last: last };
+}
+
+export function normalizePageFilterRule(text: string): string {
+  const range = PAGE_RANGE_PATTERN.exec(text.trim());
+  if (range !== null) return encodePageFilterRange(range[1], range[2]) ?? '';
+  const condition = parsePageFilterRule(text);
+  if (condition === null) return '';
+  const first = condition.first.toString();
+  if (condition.last > 0 && condition.last !== condition.first) return first + '-' + condition.last.toString();
+  return (condition.operator === '=' ? '' : condition.operator) + first;
+}
+
+function matchesPageFilterRule(pages: number, text: string): boolean {
+  const range = PAGE_RANGE_PATTERN.exec(text);
+  if (range !== null) {
+    return !Number.isSafeInteger(pages) || pages < 1 ||
+      (range[1].length > 0 && pages < Number(range[1])) ||
+      (range[2].length > 0 && pages > Number(range[2]));
+  }
+  if (!Number.isSafeInteger(pages) || pages < 1) return false;
+  const condition = parsePageFilterRule(text);
+  if (condition === null) return false;
+  if (condition.last > 0) return pages >= condition.first && pages <= condition.last;
+  switch (condition.operator) {
+    case '<': return pages < condition.first;
+    case '<=': return pages <= condition.first;
+    case '>': return pages > condition.first;
+    case '>=': return pages >= condition.first;
+    default: return pages === condition.first;
+  }
+}
 
 export interface FilterRule {
   id: number;
@@ -39,6 +129,23 @@ export class EhFilterStore {
     return cloneRules(this.rules);
   }
 
+  setPageFilterRange(text: string): boolean {
+    const range = text.length > 0 ? PAGE_RANGE_PATTERN.exec(text) : null;
+    const normalized = range !== null ? encodePageFilterRange(range[1], range[2]) : null;
+    if (text.length > 0 && (normalized === null || normalized.length === 0)) return false;
+
+    const oldRules = this.rules.filter((rule: FilterRule) => rule.mode === FILTER_MODE_PAGES);
+    if (oldRules.length === 0 && text.length === 0) return false;
+    if (oldRules.length === 1 && oldRules[0].enabled && oldRules[0].text === normalized) return false;
+    for (const rule of oldRules) {
+      this.removeRule(rule.id);
+    }
+    if (normalized !== null) {
+      this.addRule(FILTER_MODE_PAGES, normalized);
+    }
+    return true;
+  }
+
   addRule(mode: number, text: string, enabled: boolean = true, recordClear: boolean = true): boolean {
     if (!isSupportedRuleMode(mode)) {
       return false;
@@ -56,7 +163,7 @@ export class EhFilterStore {
       id: this.nextId++,
       mode: mode,
       text: normalized,
-      enabled: enabled
+      enabled: PAGE_RANGE_PATTERN.test(normalized) && mode === FILTER_MODE_PAGES ? true : enabled
     });
     if (recordClear) {
       syncTombstoneStore.recordClear(this.context, SYNC_SECTION_FILTERS, filterTombstoneKey(mode, normalized));
@@ -83,16 +190,21 @@ export class EhFilterStore {
   toggleRule(id: number): void {
     for (let i = 0; i < this.rules.length; i++) {
       if (this.rules[i].id === id) {
+        if (isPageRangeRule(this.rules[i])) return;
         this.rules[i].enabled = !this.rules[i].enabled;
         return;
       }
     }
   }
 
-  isFiltered(gallery: GalleryInfo): boolean {
+  isFiltered(gallery: GalleryInfo, ratingEnabled: boolean = true, pagesEnabled: boolean = true): boolean {
     for (let i = 0; i < this.rules.length; i++) {
       const rule = this.rules[i];
       if (!rule.enabled || rule.text.length === 0) {
+        continue;
+      }
+      if ((!ratingEnabled && rule.mode === FILTER_MODE_RATING) ||
+        (!pagesEnabled && rule.mode === FILTER_MODE_PAGES)) {
         continue;
       }
       if (matchesRule(rule, gallery)) {
@@ -148,7 +260,8 @@ export class EhFilterStore {
             id: typeof item.id === 'number' ? item.id : this.nextId,
             mode: mode,
             text: normalizedText,
-            enabled: typeof item.enabled === 'boolean' ? item.enabled : true
+            enabled: mode !== FILTER_MODE_PAGES || !PAGE_RANGE_PATTERN.test(normalizedText) ? item.enabled !== false :
+              true
           };
           this.rules.push(rule);
           if (rule.id >= this.nextId) {
@@ -189,12 +302,15 @@ function matchesRule(rule: FilterRule, gallery: GalleryInfo): boolean {
   if (rule.mode === FILTER_MODE_RATING) {
     return galleryMatchesRating(gallery, text);
   }
+  if (rule.mode === FILTER_MODE_PAGES) {
+    return matchesPageFilterRule(gallery.pages, text);
+  }
   return false;
 }
 
 function isSupportedRuleMode(mode: number): boolean {
   return mode === FILTER_MODE_TITLE || mode === FILTER_MODE_UPLOADER || mode === FILTER_MODE_TAG ||
-    mode === FILTER_MODE_RATING;
+    mode === FILTER_MODE_RATING || mode === FILTER_MODE_PAGES;
 }
 
 function normalizeRuleText(mode: number, text: string): string {
@@ -208,6 +324,9 @@ function normalizeRuleText(mode: number, text: string): string {
   }
   if (mode === FILTER_MODE_TAG) {
     return normalizeTagText(trimmed);
+  }
+  if (mode === FILTER_MODE_PAGES) {
+    return normalizePageFilterRule(trimmed);
   }
   return trimmed;
 }

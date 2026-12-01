@@ -35,6 +35,7 @@ import {
   FLOATING_ACTION_HOLDING_HAND_SETTING_KEY,
   MULTI_DEVICE_CONTINUATION_SETTING_KEY,
   HISTORY_INFO_SIZE_KEY,
+  LOCAL_PAGE_FILTER_SETTING_KEY,
   ehSettingsStore,
   historyInfoSizeLimitFromValue,
   normalizeHistoryInfoSizeOption,
@@ -611,6 +612,9 @@ export struct SettingsScene {
     const normalizedValue = this.normalizedSettingValue(key, value);
     const previousValue = ehSettingsStore.getValue(key, '');
     ehSettingsStore.setValue(key, normalizedValue);
+    if (key === LOCAL_PAGE_FILTER_SETTING_KEY && normalizedValue !== previousValue) {
+      this.notifyFilterRulesChanged();
+    }
     if (key === MULTI_DEVICE_CONTINUATION_SETTING_KEY) {
       applyMissionContinuationSetting(getAbilityContext());
     }
@@ -2123,9 +2127,20 @@ export struct SettingsScene {
     this.saveFilterRules();
   }
 
-  private saveFilterRules(): void {
+  private setPageFilterRange(text: string): void {
+    if (ehFilterStore.setPageFilterRange(text)) {
+      this.filterRules = ehFilterStore.getRules();
+      this.saveFilterRules();
+    }
+  }
+
+  private notifyFilterRulesChanged(): void {
     const revision = AppStorage.get<number>(FILTER_RULE_REVISION_KEY) ?? 0;
     AppStorage.setOrCreate<number>(FILTER_RULE_REVISION_KEY, revision + 1);
+  }
+
+  private saveFilterRules(): void {
+    this.notifyFilterRulesChanged();
     const context = getAbilityContext();
     if (context !== undefined) {
       ehFilterStore.save(context).catch((error: Error) => {
@@ -2249,6 +2264,10 @@ export struct SettingsScene {
       } else if (this.panel === SettingsPanel.Filter) {
         FilterPanel({
           rules: this.filterRules,
+          pageFilterEnabled: settingEntryValue(this.settingEntries, LOCAL_PAGE_FILTER_SETTING_KEY, 'On') !== 'Off',
+          onPageFilterChange: (enabled: boolean) => {
+            this.saveSettingValue(LOCAL_PAGE_FILTER_SETTING_KEY, enabled ? 'On' : 'Off');
+          },
           newText: this.filterNewText,
           newMode: this.filterNewMode,
           onBack: () => {
@@ -2262,6 +2281,9 @@ export struct SettingsScene {
           },
           onRatingSelect: (level: number) => {
             this.setRatingFilterRule(level);
+          },
+          onApplyPageRange: (text: string) => {
+            this.setPageFilterRange(text);
           },
           onRemove: (id: number) => {
             this.removeFilterRule(id);

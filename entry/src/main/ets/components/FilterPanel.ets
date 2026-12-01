@@ -1,9 +1,13 @@
 import {
   FilterRule,
+  FILTER_MODE_PAGES,
   FILTER_MODE_RATING,
   FILTER_MODE_TAG,
   FILTER_MODE_TITLE,
-  FILTER_MODE_UPLOADER
+  FILTER_MODE_UPLOADER,
+  encodePageFilterRange,
+  isPageRangeRule,
+  pageFilterRange
 } from '../services/EhFilterStore';
 import { ehTagTranslationStore } from '../services/EhTagTranslationStore';
 import { MAIN_CONTENT_WIDTH_VP_KEY } from '../services/EhWindowImmersive';
@@ -15,11 +19,11 @@ import {
   themeDividerColor,
   themeFieldBackground,
   themeMutedText,
+  themeOnPrimaryText,
   themePageBackground,
   themePrimaryColor,
   themePrimaryText,
   themeSecondaryText,
-  themeSelectedBackgroundLight,
   themeSurface,
   themeSurfaceVariant,
   themeTertiaryText
@@ -32,6 +36,8 @@ import {
   uiMaterialBackground,
   uiMaterialForegroundColor,
   uiRadius,
+  uiSwitchWidth,
+  uiSwitchHeight,
   uiTabHeight
 } from '../shared/EhUiStyle';
 import {
@@ -45,12 +51,26 @@ import { SettingsSubToolbar } from './SettingsScene';
 
 @Component
 export struct FilterPanel {
+  @Prop embedded: boolean = false;
+  @Prop accountFilterEnabled: boolean = true;
+  @Prop localFilterEnabled: boolean = true;
+  @Prop ratingFilterEnabled: boolean = true;
+  @Prop pageFilterEnabled: boolean = true;
+  onAccountFilterChange: (enabled: boolean) => void = () => {};
+  onLocalFilterChange: (enabled: boolean) => void = () => {};
+  onRatingFilterChange: (enabled: boolean) => void = () => {};
+  onPageFilterChange: (enabled: boolean) => void = () => {};
   @Prop @Watch('onRulesChanged') rules: FilterRule[] = [];
   @Prop @Watch('onNewTextChanged') newText: string = '';
   @Prop @Watch('onNewModeChanged') newMode: number = FILTER_MODE_TITLE;
   @State displayRules: FilterRule[] = [];
+  @State ruleRows: FilterRule[] = [];
   @State draftText: string = '';
   @State draftMode: number = FILTER_MODE_TITLE;
+  @State minimumPages: string = '';
+  @State maximumPages: string = '';
+  private savedMinimumPages: string = '';
+  private savedMaximumPages: string = '';
   @State tagSuggestions: SearchSuggestionItem[] = [];
   @State selectedTagNamespaces: string[] = [];
   @State suggestionRevision: number = 0;
@@ -59,6 +79,7 @@ export struct FilterPanel {
   onBack: () => void = () => {};
   onNewModeChange: (mode: number) => void = () => {};
   onAddText: (mode: number, text: string) => boolean = (_mode: number, _text: string) => false;
+  onApplyPageRange: (text: string) => void = () => {};
   onRatingSelect: (level: number) => void = (_level: number) => {};
   onRemove: (id: number) => void = () => {};
   onToggle: (id: number) => void = () => {};
@@ -69,6 +90,15 @@ export struct FilterPanel {
 
   onRulesChanged(): void {
     this.displayRules = cloneFilterRules(this.rules);
+    this.ruleRows = this.embedded ? this.displayRules.filter((rule: FilterRule) =>
+      rule.mode !== FILTER_MODE_RATING && rule.mode !== FILTER_MODE_PAGES) : this.displayRules;
+    const applied = pageFilterRange(this.displayRules);
+    if (applied.minimum !== this.savedMinimumPages || applied.maximum !== this.savedMaximumPages) {
+      this.savedMinimumPages = applied.minimum;
+      this.savedMaximumPages = applied.maximum;
+      this.minimumPages = applied.minimum;
+      this.maximumPages = applied.maximum;
+    }
   }
 
   onNewTextChanged(): void {
@@ -84,7 +114,7 @@ export struct FilterPanel {
   }
 
   private syncAllProps(): void {
-    this.displayRules = cloneFilterRules(this.rules);
+    this.onRulesChanged();
     this.draftText = this.newText;
     this.draftMode = supportedPanelMode(this.newMode);
     this.refreshTagSuggestions();
@@ -103,6 +133,9 @@ export struct FilterPanel {
     }
     if (mode === FILTER_MODE_RATING) {
       return uiText('Rating');
+    }
+    if (mode === FILTER_MODE_PAGES) {
+      return uiText('Pages');
     }
     return uiText('Title');
   }
@@ -127,6 +160,9 @@ export struct FilterPanel {
     if (this.draftMode === FILTER_MODE_RATING) {
       return 3;
     }
+    if (this.draftMode === FILTER_MODE_PAGES) {
+      return 4;
+    }
     return 0;
   }
 
@@ -139,6 +175,9 @@ export struct FilterPanel {
     }
     if (index === 3) {
       return FILTER_MODE_RATING;
+    }
+    if (index === 4) {
+      return FILTER_MODE_PAGES;
     }
     return FILTER_MODE_TITLE;
   }
@@ -208,6 +247,20 @@ export struct FilterPanel {
     if (rule.mode === FILTER_MODE_TAG) {
       return formatTagRuleText(rule.text);
     }
+    if (isPageRangeRule(rule)) {
+      const bounds = rule.text.split('..');
+      const minimum = bounds[0];
+      const maximum = bounds[1];
+      let range = minimum;
+      if (minimum.length === 0) {
+        range = '≤ ' + maximum;
+      } else if (maximum.length === 0) {
+        range = '≥ ' + minimum;
+      } else if (minimum !== maximum) {
+        range = minimum + ' – ' + maximum;
+      }
+      return uiText('Keep {range} pages').replace('{range}', range);
+    }
     return rule.text;
   }
 
@@ -259,6 +312,24 @@ export struct FilterPanel {
     }
   }
 
+  private applyPageRange(): void {
+    const range = encodePageFilterRange(this.minimumPages, this.maximumPages);
+    if (range === null) {
+      this.getUIContext().getPromptAction().showToast({ message: uiText('Enter a valid page range') });
+      return;
+    }
+    this.onApplyPageRange(range);
+    const bounds = range.split('..');
+    this.minimumPages = bounds[0];
+    this.maximumPages = bounds[1] ?? '';
+  }
+
+  private clearPageRange(): void {
+    this.minimumPages = '';
+    this.maximumPages = '';
+    this.onApplyPageRange('');
+  }
+
   @Builder
   private modeTabs() {
     Tabs({ barPosition: BarPosition.Start, index: this.modeTabIndex() }) {
@@ -285,6 +356,12 @@ export struct FilterPanel {
           .height(0)
       }
       .tabBar(this.modeTabStyle(FILTER_MODE_RATING))
+
+      TabContent() {
+        Column()
+          .height(0)
+      }
+      .tabBar(this.modeTabStyle(FILTER_MODE_PAGES))
     }
     .barMode(BarMode.Fixed)
     .barHeight(uiTabHeight() + 4)
@@ -300,44 +377,50 @@ export struct FilterPanel {
   }
 
   @Builder
-  private textFilterEditor() {
-    Column({ space: 10 }) {
-      Row({ space: 10 }) {
-        TextInput({ text: this.draftText, placeholder: this.inputPlaceholder() })
-          .layoutWeight(1)
-          .height(44)
-          .fontSize(15)
-          .fontColor(themePrimaryText())
-          .placeholderColor(themeTertiaryText())
-          .backgroundColor(themeFieldBackground())
-          .padding({ left: 12, right: 12 })
-          .borderRadius(uiRadius(22))
-          .onChange((value: string) => {
-            this.updateDraftText(value);
-          })
-          .onSubmit(() => {
-            this.submitTextRule();
-          })
-          .onFocus(() => {
-            this.refreshTagSuggestions();
-          })
-        Button({ type: ButtonType.Normal, stateEffect: true }) {
-          SymbolGlyph($r('sys.symbol.plus'))
-            .fontSize(22)
-            .fontColor([uiMaterialForegroundColor(Color.White)])
-        }
-        .width(44)
+  private filterTextRow() {
+    Row({ space: 10 }) {
+      TextInput({ text: this.draftText, placeholder: this.inputPlaceholder() })
+        .layoutWeight(1)
         .height(44)
-        .padding(0)
+        .fontSize(15)
+        .fontColor(themePrimaryText())
+        .placeholderColor(themeTertiaryText())
+        .backgroundColor(themeFieldBackground())
+        .padding({ left: 12, right: 12 })
         .borderRadius(uiRadius(22))
-        .backgroundColor(uiMaterialBackground(themePrimaryColor()))
-        .backgroundEffect(uiTransparentButtonBackgroundEffect())
-        .systemMaterial(uiButtonMaterial())
-        .onClick(() => {
+        .onChange((value: string) => {
+          this.updateDraftText(value);
+        })
+        .onSubmit(() => {
           this.submitTextRule();
         })
+        .onFocus(() => {
+          this.refreshTagSuggestions();
+        })
+      Button({ type: ButtonType.Normal, stateEffect: true }) {
+        SymbolGlyph($r('sys.symbol.plus'))
+          .fontSize(22)
+          .fontColor([uiMaterialForegroundColor(Color.White)])
       }
-      .width('100%')
+      .width(44)
+      .height(44)
+      .padding(0)
+      .borderRadius(uiRadius(22))
+      .backgroundColor(uiMaterialBackground(themePrimaryColor()))
+      .backgroundEffect(uiTransparentButtonBackgroundEffect())
+      .systemMaterial(uiButtonMaterial())
+      .accessibilityText(uiText('Add'))
+      .onClick(() => {
+        this.submitTextRule();
+      })
+    }
+    .width('100%')
+  }
+
+  @Builder
+  private textFilterEditor() {
+    Column({ space: 10 }) {
+      this.filterTextRow()
 
       if (this.tagModeActive() && this.draftText.trim().length > 0) {
         SearchSummaryStrip({
@@ -366,18 +449,140 @@ export struct FilterPanel {
   }
 
   @Builder
-  private ratingFilterEditor() {
-    Column({ space: 10 }) {
-      Text(uiText('Rating'))
-        .fontSize(13)
-        .fontColor(themeSecondaryText())
-        .width('100%')
-      RatingStarBar({
-        level: this.currentRatingLevel(),
-        onSelect: (level: number) => {
-          this.onRatingSelect(level);
+  private pageBoundInput(lower: boolean) {
+    TextInput({
+      text: lower ? this.minimumPages : this.maximumPages,
+      placeholder: uiText(this.embedded ? (lower ? 'Min' : 'Max') : (lower ? 'Minimum pages' : 'Maximum pages'))
+    })
+      .layoutWeight(1)
+      .height(36)
+      .fontSize(this.embedded ? 13 : 14)
+      .type(InputType.Number)
+      .textAlign(TextAlign.Center)
+      .fontColor(themePrimaryText())
+      .placeholderColor(themeTertiaryText())
+      .backgroundColor(themeFieldBackground())
+      .padding({ left: this.embedded ? 4 : 8, right: this.embedded ? 4 : 8 })
+      .borderRadius(uiRadius(18))
+      .accessibilityText(uiText(lower ? 'Minimum pages' : 'Maximum pages'))
+      .onChange((text: string) => {
+        if (lower) {
+          this.minimumPages = text;
+        } else {
+          this.maximumPages = text;
         }
       })
+      .onSubmit(() => { this.applyPageRange(); })
+  }
+
+  @Builder
+  private compactPageAction(apply: boolean) {
+    Button({ type: ButtonType.Capsule, stateEffect: true }) {
+      SymbolGlyph(apply ? $r('sys.symbol.checkmark') : $r('sys.symbol.xmark'))
+        .fontSize(16)
+        .fontColor([apply ? themeOnPrimaryText() : themePrimaryText()])
+    }
+    .width(32)
+    .height(36)
+    .padding(0)
+    .backgroundColor(apply ? themePrimaryColor() : themeFieldBackground())
+    .accessibilityText(uiText(apply ? 'Apply' : 'Clear'))
+    .onClick(() => {
+      if (apply) {
+        this.applyPageRange();
+      } else {
+        this.clearPageRange();
+      }
+    })
+  }
+
+  @Builder
+  private pageRangeEditor() {
+    Row({ space: this.embedded ? 4 : 6 }) {
+      if (this.embedded) {
+        Text(uiText('Pages'))
+          .fontSize(14)
+          .fontColor(themePrimaryText())
+          .layoutWeight(this.pageFilterEnabled ? 0 : 1)
+      }
+      if (!this.embedded || this.pageFilterEnabled) {
+        this.pageBoundInput(true)
+        Text('–')
+          .fontColor(themeSecondaryText())
+          .fontSize(14)
+        this.pageBoundInput(false)
+        if (this.embedded) {
+          this.compactPageAction(true)
+          this.compactPageAction(false)
+        } else {
+          Button(uiText('Apply'))
+            .height(36)
+            .fontSize(13)
+            .padding({ left: 10, right: 10 })
+            .onClick(() => { this.applyPageRange(); })
+          Button(uiText('Clear'))
+            .height(36)
+            .fontSize(13)
+            .fontColor(themePrimaryText())
+            .backgroundColor(themeFieldBackground())
+            .padding({ left: 10, right: 10 })
+            .onClick(() => { this.clearPageRange(); })
+        }
+      }
+      if (this.embedded) {
+        this.filterSwitch('Pages', () => this.pageFilterEnabled, this.onPageFilterChange)
+      }
+    }
+    .width('100%')
+    .height(36)
+  }
+
+  @Builder
+  private ratingFilterEditor() {
+    Row({ space: 6 }) {
+      Column({ space: 10 }) {
+        if (!this.embedded) {
+          Text(uiText('Rating'))
+            .fontSize(13)
+            .fontColor(themeSecondaryText())
+            .width('100%')
+        }
+        RatingStarBar({
+          level: this.currentRatingLevel(),
+          compact: this.embedded,
+          onSelect: this.onRatingSelect
+        })
+      }
+      .layoutWeight(1)
+      .enabled(!this.embedded || this.ratingFilterEnabled)
+      .opacity(this.embedded && !this.ratingFilterEnabled ? 0.5 : 1)
+
+      if (this.embedded) {
+        this.filterSwitch('Enable rating filter', () => this.ratingFilterEnabled, this.onRatingFilterChange)
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder
+  private filterSwitch(label: string, enabled: () => boolean, onChange: (value: boolean) => void) {
+    Toggle({ type: ToggleType.Switch, isOn: enabled() })
+      .width(uiSwitchWidth())
+      .height(uiSwitchHeight())
+      .selectedColor(themePrimaryColor())
+      .switchPointColor(Color.White)
+      .accessibilityText(uiText(label))
+      .onChange(onChange)
+  }
+
+  @Builder
+  private filterSwitchRow(label: string, enabled: () => boolean, onChange: (value: boolean) => void) {
+    Row() {
+      Text(uiText(label))
+        .fontSize(15)
+        .fontColor(themePrimaryText())
+        .layoutWeight(1)
+      this.filterSwitch(label, enabled, onChange)
     }
     .width('100%')
   }
@@ -388,6 +593,8 @@ export struct FilterPanel {
       this.modeTabs()
       if (this.draftMode === FILTER_MODE_RATING) {
         this.ratingFilterEditor()
+      } else if (this.draftMode === FILTER_MODE_PAGES) {
+        this.pageRangeEditor()
       } else {
         this.textFilterEditor()
       }
@@ -395,74 +602,121 @@ export struct FilterPanel {
     .width('100%')
   }
 
+  private listedRules(): FilterRule[] {
+    return this.ruleRows;
+  }
+
+  @Builder
+  private ruleList() {
+    List({ space: 0 }) {
+      if (this.listedRules().length === 0 && !this.embedded) {
+        ListItem() {
+          EmptyFilterCard()
+        }
+      } else {
+        ForEach(this.listedRules(), (rule: FilterRule, index: number) => {
+          ListItem() {
+            FilterRuleCard({
+              compact: this.embedded,
+              ruleEnabled: isPageRangeRule(rule) ? this.pageFilterEnabled : rule.enabled,
+              modeLabel: this.filterModeName(rule.mode),
+              displayText: this.ruleDisplayText(rule),
+              firstInGroup: index === 0,
+              lastInGroup: index === this.listedRules().length - 1,
+              onToggle: () => {
+                if (isPageRangeRule(rule)) {
+                  this.onPageFilterChange(!this.pageFilterEnabled);
+                } else {
+                  this.onToggle(rule.id);
+                }
+              },
+              onRemove: () => {
+                this.onRemove(rule.id);
+              }
+            })
+          }
+          .reuseId('filter-rule-row')
+        }, (rule: FilterRule) => rule.id.toString() + ':' + rule.enabled.toString() + ':' + rule.text)
+      }
+      if (!this.embedded) {
+        ListItem() {
+          Row()
+            .height(24)
+        }
+      }
+    }
+    .layoutWeight(1)
+    .width('100%')
+    .edgeEffect(EdgeEffect.None)
+    .cachedCount(8)
+    .padding({ left: 14, right: 14, bottom: this.embedded ? 8 : 0 })
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       Column() {
-        Row()
+        if (this.embedded) {
+          Row() {
+            Text(uiText('Filter rules'))
+              .fontSize(18)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(themePrimaryText())
+              .layoutWeight(1)
+            Button(uiText('Close'))
+              .height(34)
+              .onClick(this.onBack)
+          }
           .width('100%')
-          .height(this.totalToolbarHeight())
-
-        Column() {
-          this.editorCard()
+          .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+          Column({ space: 6 }) {
+            this.filterSwitchRow('Enable account filters', () => this.accountFilterEnabled, this.onAccountFilterChange)
+            this.filterSwitchRow('Enable local secondary filters', () => this.localFilterEnabled, this.onLocalFilterChange)
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14, bottom: 6 })
+        } else {
+          Row()
+            .width('100%')
+            .height(this.totalToolbarHeight())
         }
-        .width('100%')
-        .padding({ left: 14, right: 14, top: 6, bottom: 10 })
 
-        List({ space: 0 }) {
-          if (this.displayRules.length === 0) {
-            ListItem() {
-              EmptyFilterCard()
+        if (!this.embedded || this.localFilterEnabled) {
+          Column({ space: 6 }) {
+            if (this.embedded) {
+              this.ratingFilterEditor()
+              this.pageRangeEditor()
+            } else {
+              this.editorCard()
             }
-          } else {
-            ForEach(this.displayRules, (rule: FilterRule, index: number) => {
-              ListItem() {
-                FilterRuleCard({
-                  rule: rule,
-                  modeLabel: this.filterModeName(rule.mode),
-                  displayText: this.ruleDisplayText(rule),
-                  firstInGroup: index === 0,
-                  lastInGroup: index === this.displayRules.length - 1,
-                  onToggle: () => {
-                    this.onToggle(rule.id);
-                  },
-                  onRemove: () => {
-                    this.onRemove(rule.id);
-                  }
-                })
-              }
-              .reuseId('filter-rule-row')
-            }, (rule: FilterRule) => rule.id.toString() + ':' + rule.enabled.toString() + ':' + rule.text)
           }
-          ListItem() {
-            Row()
-              .height(24)
-          }
+          .width('100%')
+          .padding({ left: 14, right: 14, top: this.embedded ? 2 : 6, bottom: this.embedded ? 8 : 10 })
+
+          this.ruleList()
         }
-        .layoutWeight(1)
-        .width('100%')
-        .edgeEffect(EdgeEffect.None)
-        .cachedCount(8)
-        .padding({ left: 14, right: 14 })
       }
       .width('100%')
       .height('100%')
-      .backgroundColor(themePageBackground())
+      .backgroundColor(this.embedded ? Color.Transparent : themePageBackground())
 
-      SettingsSubToolbar({
-        title: uiText('Filter rules'),
-        onBack: this.onBack
-      })
-      .zIndex(1)
+      if (!this.embedded) {
+        SettingsSubToolbar({
+          title: uiText('Secondary filters'),
+          onBack: this.onBack
+        })
+        .zIndex(1)
+      }
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(themePageBackground())
+    .backgroundColor(this.embedded ? Color.Transparent : themePageBackground())
   }
 }
 
 @Component
 struct FilterRuleCard {
-  @Prop rule: FilterRule = { id: 0, mode: FILTER_MODE_TITLE, text: '', enabled: true };
+  @Prop compact: boolean = false;
+  @Prop ruleEnabled: boolean = true;
   @Prop modeLabel: string = '';
   @Prop displayText: string = '';
   @Prop firstInGroup: boolean = false;
@@ -472,45 +726,33 @@ struct FilterRuleCard {
 
   build() {
     Column() {
-      Row({ space: 10 }) {
-        Column({ space: 5 }) {
-          Text(this.displayText.length > 0 ? this.displayText : this.rule.text)
-            .fontSize(15)
-            .fontWeight(this.rule.enabled ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.rule.enabled ? themePrimaryText() : themeMutedText())
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-          Row({ space: 8 }) {
-            Text(this.modeLabel)
-              .fontSize(11)
-              .fontColor(themeSecondaryText())
-              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-              .backgroundColor(themeFieldBackground())
-              .borderRadius(uiRadius(10))
-            Text(this.rule.enabled ? uiText('On') : uiText('Off'))
-              .fontSize(11)
-              .fontColor(this.rule.enabled ? themeAccentTextColor() : themeMutedText())
-          }
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
+      Row({ space: 8 }) {
+        Text(this.modeLabel)
+          .fontSize(11)
+          .fontColor(themeSecondaryText())
+          .maxLines(1)
+          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+          .backgroundColor(themeFieldBackground())
+          .borderRadius(uiRadius(10))
+        Text(this.displayText)
+          .fontSize(15)
+          .fontWeight(this.ruleEnabled ? FontWeight.Medium : FontWeight.Normal)
+          .fontColor(this.ruleEnabled ? themePrimaryText() : themeMutedText())
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
 
-        Button({ type: ButtonType.Normal, stateEffect: true }) {
-          SymbolGlyph(this.rule.enabled ? $r('sys.symbol.checkmark_circle') : $r('sys.symbol.xmark'))
-            .fontSize(21)
-            .fontColor([uiMaterialForegroundColor(this.rule.enabled ? themeAccentTextColor() : themeMutedText())])
-        }
-        .width(38)
-        .height(38)
-        .padding(0)
-        .borderRadius(uiRadius(19))
-        .backgroundColor(uiMaterialBackground(this.rule.enabled ? themeSelectedBackgroundLight() : themeSurfaceVariant()))
-        .backgroundEffect(uiTransparentButtonBackgroundEffect())
-        .systemMaterial(uiButtonMaterial())
-        .onClick(() => {
-          this.onToggle();
-        })
+        Toggle({ type: ToggleType.Switch, isOn: this.ruleEnabled })
+          .width(uiSwitchWidth())
+          .height(uiSwitchHeight())
+          .selectedColor(themePrimaryColor())
+          .switchPointColor(Color.White)
+          .accessibilityText(this.modeLabel + ' ' + this.displayText)
+          .onChange((enabled: boolean) => {
+            if (enabled !== this.ruleEnabled) {
+              this.onToggle();
+            }
+          })
 
         Button({ type: ButtonType.Normal, stateEffect: true }) {
           SymbolGlyph($r('sys.symbol.trash'))
@@ -529,7 +771,8 @@ struct FilterRuleCard {
         })
       }
       .width('100%')
-      .padding(14)
+      .height(this.compact ? 48 : 54)
+      .padding({ left: 12, right: 12 })
 
       if (!this.lastInGroup) {
         Divider()
@@ -607,7 +850,7 @@ function activeFilterTagText(text: string): string {
 
 function supportedPanelMode(mode: number): number {
   if (mode === FILTER_MODE_TITLE || mode === FILTER_MODE_UPLOADER || mode === FILTER_MODE_TAG ||
-    mode === FILTER_MODE_RATING) {
+    mode === FILTER_MODE_RATING || mode === FILTER_MODE_PAGES) {
     return mode;
   }
   return FILTER_MODE_TITLE;

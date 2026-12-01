@@ -39,18 +39,16 @@ export struct ReaderSpreadViewport {
   @Prop hdrPriority: number = 0;
   @Prop firstTranslation: ReaderPageTranslation | null = null;
   @Prop secondTranslation: ReaderPageTranslation | null = null;
-  @Prop allowEdgeSwipe: boolean = true;
   @Prop readerBackgroundColorValue: string = '#050608';
   @Prop command: string = '';
   @Prop commandVersion: number = 0;
   onTap: (x: number, y: number, w: number, h: number) => void = () => {};
   onRetry: (offset: number) => void = () => {};
   onImageLongPress: (offset: number) => void = () => {};
-  onSwipeLockChange: (locked: boolean) => void = () => {};
   onZoomChange: (percent: number) => void = () => {};
   onZoomCommit: (percent: number) => void = () => {};
   onImageSizeChange: (offset: number, width: number, height: number) => void = () => {};
-  onEdgeSwipe: (direction: number) => void = () => {};
+  onPageSwipe: (direction: number) => void = () => {};
   onPresentationChange: (ready: boolean, animating: boolean) => void = () => {};
   @State motion: ReaderSpreadMotion = new ReaderSpreadMotion();
   @State preparedSecond: boolean = false;
@@ -194,7 +192,6 @@ export struct ReaderSpreadViewport {
       cropWhiteBorders: this.cropWhiteBorders,
       hdrPriority: this.hdrPriority,
       translation: offset === 0 ? this.firstTranslation : this.secondTranslation,
-      allowEdgeSwipe: this.allowEdgeSwipe,
       interactive: offset === 0 && this.firstInteractive(),
       prepareForPresentation: offset === 1 && this.preparedSecond,
       transparentBackground: true,
@@ -208,11 +205,10 @@ export struct ReaderSpreadViewport {
       },
       onRetry: () => { this.onRetry(offset); },
       onImageLongPress: () => { this.onImageLongPress(offset); },
-      onSwipeLockChange: (locked: boolean) => { if (this.firstInteractive()) this.onSwipeLockChange(locked); },
       onZoomChange: (percent: number) => { if (this.firstInteractive()) this.onZoomChange(percent); },
       onZoomCommit: (percent: number) => { if (this.firstInteractive()) this.onZoomCommit(percent); },
       onImageSizeChange: (width: number, height: number) => { this.onImageSizeChange(offset, width, height); },
-      onEdgeSwipe: (direction: number) => { this.onEdgeSwipe(direction); }
+      onPageSwipe: (direction: number) => { this.onPageSwipe(direction); }
     })
       .width('100%')
       .height('100%')

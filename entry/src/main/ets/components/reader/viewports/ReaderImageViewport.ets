@@ -32,7 +32,7 @@ import {
 } from '../../../shared/EhShared';
 import {
   READER_BASE_SCALE,
-  READER_INERTIA_DURATION,
+  READER_PAN_SETTLE_DURATION,
   ReaderImageCompleteEvent,
   ReaderPreviewModel,
   cachedReaderSourceImageSize,
@@ -66,7 +66,6 @@ export struct ReaderImageViewport {
   @Prop @Watch('onHdrPriorityChange') hdrPriority: number = 0;
   @Prop @Watch('onCropWhiteBordersChange') cropWhiteBorders: boolean = false;
   @Prop translation: ReaderPageTranslation | null = null;
-  @Prop allowEdgeSwipe: boolean = true;
   @Prop @Watch('onInteractiveChange') interactive: boolean = true;
   @Prop prepareForPresentation: boolean = false;
   @Prop transparentBackground: boolean = false;
@@ -76,13 +75,12 @@ export struct ReaderImageViewport {
   onTap: (x: number, y: number, w: number, h: number) => void = () => {};
   onRetry: () => void = () => {};
   onImageLongPress: () => void = () => {};
-  onSwipeLockChange: (locked: boolean) => void = (_locked: boolean) => {};
   onZoomChange: (percent: number) => void = (_percent: number) => {};
   onZoomCommit: (percent: number) => void = (_percent: number) => {};
   onImageSizeChange: (width: number, height: number) => void = (_width: number, _height: number) => {};
   onImageReady: (ready: boolean) => void = () => {};
   onImageFailed: () => void = () => {};
-  onEdgeSwipe: (direction: number) => void = (_direction: number) => {};
+  onPageSwipe: (direction: number) => void = (_direction: number) => {};
 
   @State imageModel: ReaderPreviewModel = new ReaderPreviewModel();
   @State renderScale: number = READER_BASE_SCALE;
@@ -131,9 +129,6 @@ export struct ReaderImageViewport {
   aboutToDisappear(): void {
     this.isPinching = false;
     this.releaseRuntimeState();
-    if (this.isActive && this.interactive) {
-      this.onSwipeLockChange(false);
-    }
   }
 
   onCommandChange(): void {
@@ -923,7 +918,6 @@ export struct ReaderImageViewport {
     if (!this.interactive || !this.isActive) {
       return;
     }
-    this.onSwipeLockChange(this.imageModel.disableSwipe);
     this.onZoomChange(this.imageModel.zoomPercent());
   }
 
@@ -940,14 +934,11 @@ export struct ReaderImageViewport {
     this.onImageSizeChange(this.visibleSourceWidth(), this.visibleSourceHeight());
   }
 
-  private shouldLetSwiperHandlePan(event: BaseGestureEvent): boolean {
-    const panEvent = event as PanGestureEvent;
-    return this.imageModel.shouldLetSwiperHandlePan(
-      panEvent.offsetX,
-      panEvent.velocityX,
-      panEvent.offsetY,
-      panEvent.velocityY
-    );
+  private settlePan(cancelled: boolean): void {
+    this.getUIContext().animateTo({ duration: READER_PAN_SETTLE_DURATION, curve: Curve.EaseOut }, () => {
+      this.imageModel.panEnd(cancelled);
+      this.syncRenderTransform();
+    });
   }
 
   build() {
@@ -1082,32 +1073,21 @@ export struct ReaderImageViewport {
           PanGesture({ fingers: 1, distance: 3 })
             .onActionStart(() => {
               this.imageModel.panStart();
-              this.reportState();
             })
             .onActionUpdate((event: GestureEvent) => {
               this.imageModel.panUpdate(event.offsetX, event.offsetY);
-              this.reportState();
+              this.syncRenderTransform();
             })
             .onActionEnd((event: GestureEvent) => {
-              const edgeDirection = this.imageModel.edgeSwipeDirection(
-                event.offsetX,
-                event.velocityX,
-                event.offsetY,
-                event.velocityY
-              );
-              this.getUIContext().animateTo({ duration: READER_INERTIA_DURATION, curve: Curve.EaseOut }, () => {
-                this.imageModel.panEnd(event.velocityX, event.velocityY);
-                this.reportState();
-              });
-              if (this.allowEdgeSwipe && edgeDirection !== 0) {
-                this.onEdgeSwipe(edgeDirection);
+              const direction = this.imageModel.pageTurnDirection(event.offsetX, event.offsetY, event.velocityX);
+              this.imageModel.panUpdate(event.offsetX, event.offsetY);
+              this.settlePan(false);
+              if (direction !== 0 && this.isActive && this.interactive) {
+                this.onPageSwipe(direction);
               }
             })
             .onActionCancel(() => {
-              this.getUIContext().animateTo({ duration: READER_INERTIA_DURATION, curve: Curve.EaseOut }, () => {
-                this.imageModel.panEnd();
-                this.reportState();
-              });
+              this.settlePan(true);
             }),
           PinchGesture({ fingers: 2, distance: 1 })
             .onActionStart((event: GestureEvent) => {
@@ -1134,14 +1114,8 @@ export struct ReaderImageViewport {
         )
       )
     )
-    .onGestureJudgeBegin((gestureInfo: GestureInfo, event: BaseGestureEvent) => {
-      if (!this.interactive) {
-        return GestureJudgeResult.REJECT;
-      }
-      if (gestureInfo.type === GestureControl.GestureType.DRAG) {
-        return GestureJudgeResult.REJECT;
-      }
-      if (gestureInfo.type === GestureControl.GestureType.PAN_GESTURE && this.shouldLetSwiperHandlePan(event)) {
+    .onGestureJudgeBegin((gestureInfo: GestureInfo) => {
+      if (!this.interactive || !this.isActive || gestureInfo.type === GestureControl.GestureType.DRAG) {
         return GestureJudgeResult.REJECT;
       }
       return GestureJudgeResult.CONTINUE;

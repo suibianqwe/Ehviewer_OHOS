@@ -147,7 +147,7 @@ function scene(prepareImage, context = {}) {
     applyListReplacementFailure(generation, error) {
       if (this.listRequestGate.isCurrent(generation)) { this.statusText = 'Load failed: ' + error.message; this.failures.push(error); }
     },
-    unregisterActiveBackHandler() {}, saveListCache() {}, saveNavigationCache() {}
+    cancelScheduledAppend() {}, unregisterActiveBackHandler() {}, saveListCache() {}, saveNavigationCache() {}
   });
 }
 const settle = () => new Promise((resolve) => setImmediate(resolve));

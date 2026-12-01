@@ -94,9 +94,10 @@ function adapter() {
     async write(fd, buffer) { writes.push({ fd, buffer }); return buffer.byteLength; },
     async close(file) { closed.push(file.fd); }
   };
-  const result = Function('rcp', 'deviceInfo', 'canIUse', 'fs', erase(adapterSource) +
+  const result = Function('rcp', 'deviceInfo', 'canIUse', 'fs', 'NetworkRequestTrace', erase(adapterSource) +
     '\nreturn { transfer: readerCancellableImageTransfer, supports: supportsCancellableReaderTransfer };')(
-    { Request, createSession: () => session }, { apiAvailable: () => true }, () => true, fs);
+    { Request, createSession: () => session }, { apiAvailable: () => true }, () => true, fs,
+    class { record() {} });
   return { ...result, active, requests, cancellations, writes, closed, closedSessions, fs,
     async ready() { for (let i = 0; i < 6; i++) await Promise.resolve(); },
     async body(index, size) {
@@ -110,6 +111,28 @@ function adapter() {
     }
   };
 }
+
+test('RCP closes exactly once when closing the destination file fails', async () => {
+  const model = adapter();
+  model.fs.close = async () => { throw new Error('close failed'); };
+  const demand = { cancelled: false, priority: visiblePriority, index: 0 };
+  const pending = model.transfer.download('image', { header: {} }, '/close.part', demand, 1024, () => {});
+  await model.ready();
+  model.active.get(model.requests[0]).resolve({ statusCode: 200, headers: {} });
+  await assert.rejects(pending, /close failed/);
+  assert.equal(model.closedSessions.length, 1);
+});
+
+test('RCP preserves the transfer error if the destination also fails to close', async () => {
+  const model = adapter();
+  model.fs.close = async () => { throw new Error('close failed'); };
+  const demand = { cancelled: false, priority: visiblePriority, index: 0 };
+  const pending = model.transfer.download('image', { header: {} }, '/timeout.part', demand, 1024, () => {});
+  await model.ready();
+  model.active.get(model.requests[0]).reject({ code: 1007900028 });
+  await assert.rejects(pending, /Image network timeout/);
+  assert.equal(model.closedSessions.length, 1);
+});
 
 test('ordinary reader requests stop at the next body write without external native cancellation', async () => {
   const model = adapter(), control = new Control(), owner = control.createOwner();
@@ -209,8 +232,72 @@ test('stream writes are ordered, handle short file writes and close only after p
   assert.deepEqual(other.cancellations, []);
 });
 
+test('a successful RCP response cannot commit a failed queued file write', async () => {
+  const model = adapter(), writing = deferred();
+  model.fs.write = () => writing.promise;
+  const demand = { cancelled: false, priority: visiblePriority, index: 0 };
+  const transfer = model.transfer.download('image', { header: {} }, '/write-failed.part', demand, 100, () => {});
+  const failed = assert.rejects(transfer, /Image file write failed/);
+  await model.ready();
+  const request = model.requests[0];
+  const chunk = assert.rejects(request.destination.file.write(new ArrayBuffer(8)), /Image file write failed/);
+  model.active.get(request).resolve({ statusCode: 200, headers: {} });
+  await model.ready();
+  assert.deepEqual(model.closed, []);
+  writing.resolve(0);
+  await chunk;
+  await failed;
+  assert.deepEqual(model.closed, ['/write-failed.part']);
+  assert.equal(model.closedSessions.length, 1);
+});
+
+test('late writes and progress are rejected once the RCP response settles', async () => {
+  const model = adapter(), writing = deferred(), progress = [];
+  model.fs.write = (_fd, buffer) => { model.writes.push(buffer.byteLength); return writing.promise; };
+  const demand = { cancelled: false, priority: visiblePriority, index: 0 };
+  const transfer = model.transfer.download('image', { header: {} }, '/late.part', demand, 100,
+    (received, total) => { progress.push([received, total]); });
+  await model.ready();
+  const request = model.requests[0];
+  const update = request.configuration.tracing.httpEventsHandler.onDownloadProgress;
+  const sink = request.destination.file;
+  update(8, 3);
+  const firstChunk = sink.write(new ArrayBuffer(8));
+  model.active.get(request).resolve({ statusCode: 200, headers: {} });
+  await model.ready();
+  update(8, 8);
+  await assert.rejects(sink.write(new ArrayBuffer(2)), /destination is closed/);
+  assert.deepEqual(model.closed, []);
+  writing.resolve(8);
+  await firstChunk;
+  await transfer;
+  assert.deepEqual(progress, [[3, 8]]);
+  assert.deepEqual(model.writes, [8]);
+  assert.deepEqual(model.closed, ['/late.part']);
+  assert.equal(model.closedSessions.length, 1);
+});
+
+test('the image byte limit includes buffers queued behind an in-flight write', async () => {
+  const model = adapter(), writing = deferred();
+  model.fs.write = () => writing.promise;
+  const demand = { cancelled: false, priority: visiblePriority, index: 0 };
+  const transfer = model.transfer.download('image', { header: {} }, '/queued-size.part', demand, 10, () => {});
+  const failed = assert.rejects(transfer, /size limit/);
+  await model.ready();
+  const request = model.requests[0];
+  const sink = request.destination.file;
+  const firstChunk = sink.write(new ArrayBuffer(8));
+  await assert.rejects(sink.write(new ArrayBuffer(4)), /size limit/);
+  model.active.get(request).reject({ code: 1007900023 });
+  writing.resolve(8);
+  await firstChunk;
+  await failed;
+  assert.equal(model.closedSessions.length, 1);
+});
+
 test('timeout and DNS errors preserve retry categories; cancellation while opening never starts fetch', async () => {
-  for (const [code, message] of [[1007900028, /network timeout/], [1007900006, /DNS lookup failed/]]) {
+  for (const [code, message] of [[1007900028, /network timeout/], [1007900006, /DNS lookup failed/],
+    [1007900018, /transfer incomplete/], [1007900056, /connection interrupted/]]) {
     const model = adapter(), demand = { cancelled: false, priority: visiblePriority, index: 0 };
     const pending = model.transfer.download('image', { header: {} }, '/failed.part', demand, 100, () => {});
     await model.ready();
@@ -227,7 +314,7 @@ test('timeout and DNS errors preserve retry categories; cancellation while openi
   await assert.rejects(pending, /cancelled/);
   assert.equal(model.requests.length, 0);
   assert.deepEqual(model.closed, ['/opening.part']);
-  assert.equal(model.closedSessions.length, 1);
+  assert.equal(model.closedSessions.length, 0);
   assert.doesNotMatch(adapterSource, /session\.cancel\(/);
   assert.match(adapterSource, /session\.close\(\)/);
 });

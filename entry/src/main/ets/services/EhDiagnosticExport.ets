@@ -9,6 +9,7 @@ import { readerOcrDebugLog } from './ReaderOcrDebugLog';
 import { DiagnosticLogFile, readDiagnosticFile } from './DiagnosticLogFile';
 import { redactDiagnosticExportTask } from './DiagnosticExportTask';
 import { ehSettingsStore } from './EhSettingsStore';
+import { networkRequestDiagnostics } from './NetworkRequestDiagnostics';
 import { EH_APP_VERSION_CODE, EH_APP_VERSION_NAME, EH_TARGET_PLATFORM } from './EhBuildInfo';
 
 const DIAGNOSTIC_SETTINGS: string[] = ['gallery_site', 'proxy', 'proxy_socks_dns', 'dns_over_https',
@@ -34,6 +35,7 @@ class EhDiagnosticExport {
     for (const key of DIAGNOSTIC_SETTINGS) lines.push(key + ' = ' + ehSettingsStore.getValue(key, '(unset)'));
     lines.push('\n' + await ehFaultLogStore.read());
     await this.section(lines, 'App Log', () => ehAppLog.read(context));
+    await this.section(lines, 'Network Request Lifecycle', () => networkRequestDiagnostics.read(context.filesDir));
     await this.section(lines, 'Latest Network Diagnostics', () => this.networkLog.read(context.filesDir));
     if (kind === 'all' || kind === 'ai') {
       await this.section(lines, 'AI Translation Records', () => aiTranslationConversationLog.read(context));
@@ -59,7 +61,8 @@ class EhDiagnosticExport {
 
   async clear(context: common.UIAbilityContext): Promise<void> {
     await Promise.all([ehAppLog.clear(context), ehParseErrorBodyStore.clear(context), ehFaultLogStore.clear(),
-      this.networkLog.clear(context.filesDir), aiTranslationConversationLog.clear(context), readerOcrDebugLog.clear(context)]);
+      this.networkLog.clear(context.filesDir), networkRequestDiagnostics.clear(context.filesDir),
+      aiTranslationConversationLog.clear(context), readerOcrDebugLog.clear(context)]);
   }
 
   private async section(lines: string[], name: string, read: () => Promise<string>): Promise<void> {

@@ -21,6 +21,7 @@ import {
   isHarmonyUiStyle,
   uiButtonHighlightBorderColor,
   uiButtonMaterial,
+  uiDialogSurfaceRadius,
   uiFloatingButtonBackgroundEffect,
   uiTransparentButtonBackgroundEffect,
   uiMaterialBackground,
@@ -382,6 +383,8 @@ export struct ReaderSliderPanel {
 
 @Component
 export struct ReaderImageActionsOverlay {
+  @State panelWidth: number = 0;
+  @State panelHeight: number = 0;
   onDismiss: () => void = () => {};
   onRefresh: () => void = () => {};
   onShare: () => void = () => {};
@@ -391,6 +394,9 @@ export struct ReaderImageActionsOverlay {
   build() {
     Stack({ alignContent: Alignment.Center }) {
       ReaderPopupBackdrop({
+        cutoutWidth: this.panelWidth,
+        cutoutHeight: this.panelHeight,
+        cutoutRadius: uiDialogSurfaceRadius(),
         onDismiss: this.onDismiss
       })
       .zIndex(0)
@@ -399,7 +405,11 @@ export struct ReaderImageActionsOverlay {
         onRefresh: this.onRefresh,
         onShare: this.onShare,
         onSaveToAlbum: this.onSaveToAlbum,
-        onSave: this.onSave
+        onSave: this.onSave,
+        onPanelMeasured: (width: number, height: number) => {
+          this.panelWidth = width;
+          this.panelHeight = height;
+        }
       })
       .zIndex(1)
     }

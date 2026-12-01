@@ -1182,6 +1182,12 @@ export function zhText(text: string): string {
     case 'Advanced search': return '高级搜索';
     case 'Options': return '选项';
     case 'Pages': return '页数';
+    case 'Minimum pages': return '下限';
+    case 'Maximum pages': return '上限';
+    case 'Min': return '下限';
+    case 'Max': return '上限';
+    case 'Keep {range} pages': return '保留 {range} 页';
+    case 'Apply': return '应用';
     case 'Disable default filter': return '禁用默认过滤器';
     case 'Normal': return '普通';
     case 'General search': return '一般搜索';
@@ -1509,8 +1515,12 @@ export function zhText(text: string): string {
     case 'Gallery site': return '画廊站点';
     case 'Select E-Hentai or ExHentai for browsing and requests': return '选择用于浏览和请求的 E-Hentai 或 ExHentai 站点';
     case 'Account configuration page, requires sign in': return '账号配置页面，需要登录';
-    case 'Use account filters': return '使用账号过滤';
-    case 'Use filtering options captured from UConfig': return '使用账号配置中抓取的过滤选项';
+    case 'Enable account filters': return '开启账号过滤';
+    case 'Apply the filtering options configured in Account configuration and My Tags':
+      return '应用「账号配置」和「我的标签」中的过滤设置';
+    case 'Enable local secondary filters': return '开启本地二次过滤';
+    case 'Enable rating filter': return '开启评分过滤';
+    case 'Enable page-count filter': return '开启页数过滤';
     case 'User tag set management, requires sign in': return '用户标签集管理，需要登录';
     case 'Manage watched and hidden tags, requires sign in': return '管理订阅和屏蔽标签，需要登录';
     case 'Launch page': return '启动页面';
@@ -1539,7 +1549,9 @@ export function zhText(text: string): string {
     case 'Use Light in system light mode and the selected dark theme in system dark mode': return '系统浅色时使用亮色，系统深色时使用选定的深色主题';
     case 'Dark mode theme': return '深色模式主题';
     case 'Choose Dark or Black when the system enters dark mode': return '系统进入深色模式时使用暗色或黑色主题';
-    case 'Keyword/gallery filtering rules': return '关键字/画廊过滤规则';
+    case 'Secondary filters': return '二次过滤';
+    case 'Manage local gallery filters for keywords, tags, ratings, and page counts':
+      return '管理本地过滤规则，包括关键字、标签、评分和页数';
     case 'Hide matching galleries': return '隐藏匹配的画廊';
     case 'Automatic check-in': return '自动签到';
     case 'Visit E-Hentai on app startup to claim the daily account reward': return '应用启动时访问 E-Hentai，领取每日账号奖励';
@@ -1900,6 +1912,8 @@ export function zhText(text: string): string {
     case 'Release to refresh': return '松开刷新';
     case 'Refreshing...': return '正在刷新...';
     case 'All pages loaded': return '已加载全部页面';
+    case 'Loading failed. Swipe up to retry': return '加载出错，上滑可重试加载';
+    case 'Reached the last page': return '已到达最后一页';
     case 'Waiting for toplist.php': return '等待 toplist.php';
     case 'EH': return 'EH';
     case 'EX': return 'EX';
@@ -1990,6 +2004,7 @@ export function zhText(text: string): string {
     case 'Restore needs app context': return '恢复需要应用上下文';
     case 'Export needs app context': return '导出需要应用上下文';
     case 'Enter a filter text first': return '请先输入过滤文本';
+    case 'Enter a valid page range': return '请输入有效的页数范围，下限不能大于上限';
     case 'Filter rule removed': return '已删除过滤规则';
     case 'Clear log needs an ability context': return '清理日志需要 Ability 上下文';
     case 'Saved log cleared': return '已清空保存的日志';
