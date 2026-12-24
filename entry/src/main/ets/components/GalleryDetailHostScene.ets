@@ -355,6 +355,7 @@ export struct GalleryDetailHostScene {
   @State commentDraft: string = '';
   @State commentPosting: boolean = false;
   @State commentPostStatus: string = '';
+  @State commentLoadWarning: string = '';
   @State detail: GalleryDetail = createEmptyDetail();
   @State visiblePreviews: GalleryPreview[] = [];
   @State detailLoaded: boolean = false;
@@ -488,11 +489,12 @@ export struct GalleryDetailHostScene {
     };
   }
 
-  private loadDetailFromLink(done?: () => void): void {
+  private loadDetailFromLink(done?: () => void, forceReload: boolean = false): void {
     this.ratingRequestGate.begin();
     this.commentPostGate.begin();
     this.tagSubscriptionGate.begin();
     this.commentPosting = false;
+    this.commentLoadWarning = '';
     if (this.detail.gid !== this.detailLink.gid || this.detail.token !== this.detailLink.token) {
       this.commentDraft = '';
       this.commentPostStatus = '';
@@ -529,7 +531,7 @@ export struct GalleryDetailHostScene {
     this.favoriteBusy = false;
     const requestGid = this.detailLink.gid;
     this.renderVersion++;
-    loadGalleryDetailModule(this.client, this.detailLink).then((result: GalleryDetailModuleLoadResult) => {
+    loadGalleryDetailModule(this.client, this.detailLink, forceReload).then((result: GalleryDetailModuleLoadResult) => {
       if (!this.detailRequestGate.isCurrent(requestGeneration) || this.detailLink.gid !== requestGid ||
         this.detail.gid !== requestGid) {
         if (done !== undefined) {
@@ -547,6 +549,7 @@ export struct GalleryDetailHostScene {
         return;
       }
       this.detail = result.detail;
+      this.commentLoadWarning = result.commentWarning ?? '';
       this.detail.rated = galleryStatusStore.isRated(this.detail.gid, this.detail.rated);
       this.visiblePreviews = cloneGalleryPreviews(this.detail.previewSet);
       this.detailRequestUrl = result.url;
@@ -578,7 +581,7 @@ export struct GalleryDetailHostScene {
   private refreshCurrentDetail(done: () => void): void {
     this.detailStatus = 'Refreshing detail...';
     this.renderVersion++;
-    this.loadDetailFromLink(done);
+    this.loadDetailFromLink(done, true);
   }
 
   private refreshDetailDownloadText(): void {
@@ -1716,6 +1719,7 @@ export struct GalleryDetailHostScene {
         const next = cloneGalleryDetail(this.detail);
         next.comments = result.comments;
         this.detail = next;
+        this.commentLoadWarning = '';
         this.commentDraft = '';
         this.onDetailLoaded(this.detail);
         this.showToast('Comment posted');
@@ -1795,6 +1799,7 @@ export struct GalleryDetailHostScene {
         commentDraft: this.commentDraft,
         commentPosting: this.commentPosting,
         commentPostStatus: this.commentPostStatus,
+        commentLoadWarning: this.commentLoadWarning,
         onCommentDraftChange: (value: string) => {
           if (!this.commentPosting) {
             this.commentDraft = value;

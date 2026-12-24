@@ -17,7 +17,8 @@ import { EhUrl, FavListUrlBuilder, ListMode, ListUrlBuilder } from './EhUrl';
 import { GalleryDetailParseResult, parseGalleryDetail } from './GalleryDetailParser';
 import { CommentPostResult, COMMENT_POST_UNCONFIRMED, parseCommentPostResponse } from './GalleryCommentSubmission';
 import { mergeGalleryApiMetadata } from './GalleryApiParser';
-import { FavoriteCategoryInfo, GalleryListParseResult, parseGalleryList, parseFavoriteCategories } from './GalleryListParser';
+import { FavoriteCategoryInfo, GalleryListParseResult, galleryAccessWarning, parseGalleryList,
+  parseFavoriteCategories } from './GalleryListParser';
 import { GalleryPageApiParseResult, parseGalleryPageApi } from './GalleryPageApiParser';
 import { GalleryPageParseResult, parseGalleryPage } from './GalleryPageParser';
 import { GalleryPageUrlInfo, parseGalleryPageUrl } from './GalleryPageParser';
@@ -137,6 +138,7 @@ export interface GalleryDetailLoadResult {
   statusCode: number;
   message: string;
   detail: GalleryDetail | null;
+  commentWarning?: string;
 }
 
 export interface GalleryPageLoadResult {
@@ -769,25 +771,16 @@ export class EhHttpClient {
     try {
       const response = await this.getText(url, EhUrl.getReferer(site), includeUConfig && !forceReload ? 60000 : 0,
         { includeUConfig: includeUConfig });
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        return {
-          ok: false,
-          url: url,
-          statusCode: response.statusCode,
-          message: httpStatusMessage(response.statusCode, response.body),
-          pages: 0,
-          nextPage: -1,
-          nextUrl: '',
-          resultCount: '',
-          galleries: []
-        };
+      const responseError = galleryResponseError(response);
+      if (responseError.length > 0) {
+        return emptyGalleryListResult(url, responseError, response.statusCode);
       }
 
       const parsed: GalleryListParseResult = parseGalleryList(response.body);
       galleryStatusStore.syncCloudFavorites(parsed.galleries);
       await yieldToEventLoop();
       await this.fillGalleryListByApi(parsed.galleries, url, site);
-      const parseMessage = parsed.warning.length > 0 ? parsed.warning + '; ' + galleryListBodyDiagnostic(response.body) :
+      const parseMessage = parsed.warning.length > 0 ? galleryListWarningMessage(parsed.warning) :
         'Parsed ' + parsed.galleries.length.toString() + ' galleries';
       this.saveParseErrorBodyIfNeeded('gallery_list', url, response.statusCode, parsed.warning, parsed.galleries.length === 0,
         response.body);
@@ -863,29 +856,33 @@ export class EhHttpClient {
     const url = EhUrl.getGalleryDetailUrl(gid, token, pageIndex, false, site);
     try {
       const response = await this.getText(url, referer, forceReload ? 0 : 120000);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
+      const responseError = galleryResponseError(response);
+      if (responseError.length > 0) {
+        this.saveParseErrorBodyIfNeeded('gallery_detail', url, response.statusCode, responseError, true, response.body);
         return {
           ok: false,
           url: url,
           statusCode: response.statusCode,
-          message: httpStatusMessage(response.statusCode, response.body),
+          message: responseError,
           detail: null
         };
       }
 
       const parsed: GalleryDetailParseResult = parseGalleryDetail(response.body);
+      const warning = parsed.detail === null ? galleryResponseError(response, parsed.warning) : parsed.warning;
       if (parsed.detail !== null) {
         galleryStatusStore.setCloudFavorite(parsed.detail.gid, parsed.detail.isFavorited);
       }
       await yieldToEventLoop();
-      this.saveParseErrorBodyIfNeeded('gallery_detail', url, response.statusCode, parsed.warning, parsed.detail === null,
+      this.saveParseErrorBodyIfNeeded('gallery_detail', url, response.statusCode, warning, parsed.detail === null,
         response.body);
       return {
         ok: parsed.detail !== null,
         url: url,
         statusCode: response.statusCode,
-        message: parsed.warning.length > 0 ? parsed.warning : 'Parsed gallery detail',
-        detail: parsed.detail
+        message: warning.length > 0 ? warning : 'Parsed gallery detail',
+        detail: parsed.detail,
+        commentWarning: parsed.commentWarning
       };
     } catch (error) {
       return {
@@ -910,12 +907,13 @@ export class EhHttpClient {
     }
     try {
       const response = await this.getText(torrentUrl, EhUrl.getGalleryDetailUrl(gid, token, 0, false, site), 0);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
+      const responseError = galleryResponseError(response);
+      if (responseError.length > 0) {
         return {
           ok: false,
           url: torrentUrl,
           statusCode: response.statusCode,
-          message: httpStatusMessage(response.statusCode, response.body),
+          message: responseError,
           torrents: []
         };
       }
@@ -924,7 +922,7 @@ export class EhHttpClient {
         ok: torrents.length > 0,
         url: torrentUrl,
         statusCode: response.statusCode,
-        message: torrents.length > 0 ? 'Parsed torrent list' : 'No torrents',
+        message: torrents.length > 0 ? 'Parsed torrent list' : galleryResponseError(response, 'No torrents'),
         torrents: torrents
       };
     } catch (error) {
@@ -954,13 +952,14 @@ export class EhHttpClient {
           includeUConfig: false,
           browserCompatibility: true
         });
-        if (response.statusCode >= 200 && response.statusCode < 300) {
+        const responseError = galleryResponseError(response, '', true);
+        if (responseError.length === 0) {
           if (ehCookieStore.hasAccountConfiguration()) {
             return;
           }
           lastError = 'Account configuration Cookie was not returned';
         } else {
-          lastError = httpStatusMessage(response.statusCode, response.body);
+          lastError = responseError;
         }
       } catch (error) {
         lastError = networkErrorMessage(error);
@@ -974,12 +973,13 @@ export class EhHttpClient {
     const url = archiveUrl.length > 0 ? archiveUrl : EhUrl.getDownloadArchiveUrl(gid, token, '', site);
     try {
       const response = await this.getText(url, EhUrl.getGalleryDetailUrl(gid, token, 0, false, site), 0);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
+      const responseError = galleryResponseError(response);
+      if (responseError.length > 0) {
         return {
           ok: false,
           url: url,
           statusCode: response.statusCode,
-          message: httpStatusMessage(response.statusCode, response.body),
+          message: responseError,
           list: null
         };
       }
@@ -988,7 +988,7 @@ export class EhHttpClient {
         ok: list.options.length > 0,
         url: url,
         statusCode: response.statusCode,
-        message: list.options.length > 0 ? 'Parsed H@H archive list' : 'No H@H archives',
+        message: list.options.length > 0 ? 'Parsed H@H archive list' : galleryResponseError(response, 'No H@H archives'),
         list: list
       };
     } catch (error) {
@@ -1012,8 +1012,9 @@ export class EhHttpClient {
     const origin = EhUrl.getOrigin(site);
     try {
       const response = await this.postForm(url, buildFormBody([{ key: 'hathdl_xres', value: resolution }]), referer, origin);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        return { ok: false, statusCode: response.statusCode, message: httpStatusMessage(response.statusCode, response.body) };
+      const responseError = galleryResponseError(response, '', true);
+      if (responseError.length > 0) {
+        return { ok: false, statusCode: response.statusCode, message: responseError };
       }
       if (/No H@H client|H@H client/i.test(response.body) && /not|no|need|requires/i.test(response.body)) {
         return { ok: false, statusCode: response.statusCode, message: 'No H@H client available' };
@@ -1029,12 +1030,13 @@ export class EhHttpClient {
     const url = archiveUrl.length > 0 ? archiveUrl : EhUrl.getDownloadArchiveUrl(gid, token, '', site);
     try {
       const response = await this.getText(url, EhUrl.getGalleryDetailUrl(gid, token, 0, false, site), 0);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
+      const responseError = galleryResponseError(response);
+      if (responseError.length > 0) {
         return {
           ok: false,
           url: url,
           statusCode: response.statusCode,
-          message: httpStatusMessage(response.statusCode, response.body),
+          message: responseError,
           info: null
         };
       }
@@ -1043,7 +1045,7 @@ export class EhHttpClient {
         ok: info.options.length > 0,
         url: url,
         statusCode: response.statusCode,
-        message: info.options.length > 0 ? 'Parsed archiver options' : 'No archiver options',
+        message: info.options.length > 0 ? 'Parsed archiver options' : galleryResponseError(response, 'No archiver options'),
         info: info
       };
     } catch (error) {
@@ -1065,11 +1067,12 @@ export class EhHttpClient {
     ]);
     try {
       const response = await this.postForm(option.url, form, referer, EhUrl.getOrigin(site));
-      if (response.statusCode < 200 || response.statusCode >= 300) {
+      const responseError = galleryResponseError(response);
+      if (responseError.length > 0) {
         return {
           ok: false,
           statusCode: response.statusCode,
-          message: httpStatusMessage(response.statusCode, response.body),
+          message: responseError,
           downloadUrl: ''
         };
       }
@@ -1078,17 +1081,21 @@ export class EhHttpClient {
         return {
           ok: false,
           statusCode: response.statusCode,
-          message: 'No archiver continuation URL',
+          message: galleryResponseError(response, 'No archiver continuation URL'),
           downloadUrl: ''
         };
       }
       const continueResponse = await this.getText(absoluteUrl(continueUrl, EhUrl.getHost(site)), EhUrl.getReferer(site), 0);
+      const continueError = galleryResponseError(continueResponse);
+      if (continueError.length > 0) {
+        return { ok: false, statusCode: continueResponse.statusCode, message: continueError, downloadUrl: '' };
+      }
       const path = parseArchiverDownloadUrl(continueResponse.body);
       if (path.length === 0) {
         return {
           ok: false,
           statusCode: continueResponse.statusCode,
-          message: 'No archiver download URL',
+          message: galleryResponseError(continueResponse, 'No archiver download URL'),
           downloadUrl: ''
         };
       }
@@ -1150,7 +1157,8 @@ export class EhHttpClient {
           }
           return apiResult;
         }
-        if (apiResult.statusCode === 509) {
+        if (apiResult.statusCode === 509 || apiResult.message.startsWith('IP temporarily banned') ||
+          apiResult.message === 'IP banned' || apiResult.message.startsWith('Image limit reached:')) {
           return apiResult;
         }
         if (apiResult.message === 'Key mismatch') {
@@ -1189,24 +1197,27 @@ export class EhHttpClient {
         forceUConfig: true,
         imagePreferenceUConfig: true
       });
-      if (response.statusCode < 200 || response.statusCode >= 300) {
+      const responseError = galleryResponseError(response);
+      if (responseError.length > 0) {
+        this.saveParseErrorBodyIfNeeded('gallery_page_api', pageUrl, response.statusCode, responseError, true, response.body);
         return {
           ok: false,
           url: pageUrl,
           statusCode: response.statusCode,
-          message: httpStatusMessage(response.statusCode, response.body),
+          message: responseError,
           page: null
         };
       }
 
       const parsed: GalleryPageApiParseResult = parseGalleryPageApi(response.body, pageUrl, showKey);
-      this.saveParseErrorBodyIfNeeded('gallery_page_api', pageUrl, response.statusCode, parsed.warning, parsed.page === null,
+      const warning = parsed.page === null ? galleryResponseError(response, parsed.warning) : parsed.warning;
+      this.saveParseErrorBodyIfNeeded('gallery_page_api', pageUrl, response.statusCode, warning, parsed.page === null,
         response.body);
       return {
         ok: parsed.page !== null,
         url: pageUrl,
         statusCode: response.statusCode,
-        message: parsed.warning.length > 0 ? parsed.warning : 'Parsed gallery page via API',
+        message: warning.length > 0 ? warning : 'Parsed gallery page via API',
         page: parsed.page
       };
     } catch (error) {
@@ -1227,24 +1238,27 @@ export class EhHttpClient {
         forceUConfig: true,
         imagePreferenceUConfig: true
       });
-      if (response.statusCode < 200 || response.statusCode >= 300) {
+      const responseError = galleryResponseError(response);
+      if (responseError.length > 0) {
+        this.saveParseErrorBodyIfNeeded('gallery_page_html', pageUrl, response.statusCode, responseError, true, response.body);
         return {
           ok: false,
           url: pageUrl,
           statusCode: response.statusCode,
-          message: httpStatusMessage(response.statusCode, response.body),
+          message: responseError,
           page: null
         };
       }
 
       const parsed: GalleryPageParseResult = parseGalleryPage(response.body, pageUrl);
-      this.saveParseErrorBodyIfNeeded('gallery_page_html', pageUrl, response.statusCode, parsed.warning, parsed.page === null,
+      const warning = parsed.page === null ? galleryResponseError(response, parsed.warning) : parsed.warning;
+      this.saveParseErrorBodyIfNeeded('gallery_page_html', pageUrl, response.statusCode, warning, parsed.page === null,
         response.body);
       return {
         ok: parsed.page !== null,
         url: pageUrl,
         statusCode: response.statusCode,
-        message: parsed.warning.length > 0 ? parsed.warning : 'Parsed gallery page',
+        message: warning.length > 0 ? warning : 'Parsed gallery page',
         page: parsed.page
       };
     } catch (error) {
@@ -1262,24 +1276,27 @@ export class EhHttpClient {
     const url = EhUrl.getTopListUrl(site);
     try {
       const response = await this.getText(url, EhUrl.getReferer(site), 300000);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
+      const responseError = galleryResponseError(response);
+      if (responseError.length > 0) {
         return {
           ok: false,
           url: url,
           statusCode: response.statusCode,
-          message: httpStatusMessage(response.statusCode, response.body),
+          message: responseError,
           detail: null
         };
       }
 
       const parsed: TopListParseResult = parseTopList(response.body);
-      this.saveParseErrorBodyIfNeeded('top_list', url, response.statusCode, parsed.warning, parsed.detail === null,
+      const warning = parsed.detail === null ? galleryAccessWarning(response.body) : '';
+      const parseWarning = warning.length > 0 ? warning : parsed.warning;
+      this.saveParseErrorBodyIfNeeded('top_list', url, response.statusCode, parseWarning, parsed.detail === null,
         response.body);
       return {
         ok: parsed.detail !== null,
         url: url,
         statusCode: response.statusCode,
-        message: parsed.warning.length > 0 ? parsed.warning : 'Parsed top lists',
+        message: parseWarning.length > 0 ? parseWarning : 'Parsed top lists',
         detail: parsed.detail
       };
     } catch (error) {
@@ -1311,20 +1328,22 @@ export class EhHttpClient {
           readTimeoutMs: IMAGE_SEARCH_TIMEOUT_MS
         });
       }
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        return emptyGalleryListResult(url, httpStatusMessage(response.statusCode, response.body), response.statusCode);
+      const resultUrl = redirectUrl.length > 0 ? redirectUrl : url;
+      const responseError = galleryResponseError(response);
+      if (responseError.length > 0) {
+        return emptyGalleryListResult(resultUrl, responseError, response.statusCode);
       }
       const parsed: GalleryListParseResult = parseGalleryList(response.body);
       galleryStatusStore.syncCloudFavorites(parsed.galleries);
       await this.fillGalleryListByApi(parsed.galleries, url, site);
-      this.saveParseErrorBodyIfNeeded('image_search', redirectUrl.length > 0 ? redirectUrl : url, response.statusCode,
+      this.saveParseErrorBodyIfNeeded('image_search', resultUrl, response.statusCode,
         parsed.warning, parsed.galleries.length === 0 && parsed.warning.length > 0, response.body);
       const ok = parsed.galleries.length > 0 || parsed.endReached;
       return {
         ok: ok,
-        url: redirectUrl.length > 0 ? redirectUrl : url,
+        url: resultUrl,
         statusCode: response.statusCode,
-        message: parsed.galleries.length > 0 ? 'Parsed image search results' : (ok ? 'No results' : parsed.warning),
+        message: parsed.galleries.length > 0 ? 'Parsed image search results' : galleryListWarningMessage(parsed.warning),
         pages: parsed.pages,
         nextPage: parsed.nextPage,
         nextUrl: parsed.nextUrl,
@@ -1357,11 +1376,16 @@ export class EhHttpClient {
       // A comment is not idempotent: a timeout must never automatically resend it.
       const response = await this.postFormOnce(url, buildFormBody([{ key: 'commenttext_new', value: comment.trim() }]),
         url, EhUrl.getOrigin(site), ehCookieStore.getCookieHeaderForUrl(url));
-      if (response.statusCode < 200 || response.statusCode >= 300) {
+      const responseError = galleryResponseError(response);
+      if (responseError.length > 0) {
         return { ok: false, statusCode: response.statusCode,
-          message: httpStatusMessage(response.statusCode, response.body), comments: [] };
+          message: responseError, comments: [] };
       }
-      return parseCommentPostResponse(response.body, gid, token);
+      const result = parseCommentPostResponse(response.body, gid, token);
+      if (!result.ok) {
+        result.message = galleryResponseError(response, result.message);
+      }
+      return result;
     } catch (_error) {
       return { ok: false, statusCode: 0, message: COMMENT_POST_UNCONFIRMED, comments: [] };
     } finally {
@@ -1404,11 +1428,12 @@ export class EhHttpClient {
     const origin = EhUrl.getOrigin(site);
     try {
       const response = await this.postJson(url, payload, referer, origin);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
+      const responseError = galleryResponseError(response);
+      if (responseError.length > 0) {
         return {
           ok: false,
           statusCode: response.statusCode,
-          message: httpStatusMessage(response.statusCode, response.body),
+          message: responseError,
           commentId: commentId,
           score: 0,
           vote: 0,
@@ -1420,7 +1445,7 @@ export class EhHttpClient {
         return {
           ok: false,
           statusCode: response.statusCode,
-          message: parsed.message.length > 0 ? parsed.message : httpStatusMessage(response.statusCode, response.body),
+          message: galleryResponseError(response, parsed.message || 'Unable to read the comment vote response'),
           commentId: commentId,
           score: 0,
           vote: 0,
@@ -1476,11 +1501,12 @@ export class EhHttpClient {
     const origin = EhUrl.getOrigin(site);
     try {
       const response = await this.postJson(url, payload, referer, origin);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
+      const responseError = galleryResponseError(response);
+      if (responseError.length > 0) {
         return {
           ok: false,
           statusCode: response.statusCode,
-          message: httpStatusMessage(response.statusCode, response.body),
+          message: responseError,
           fullTag: tag,
           vote: vote,
           redirectedUrl: ''
@@ -1490,7 +1516,8 @@ export class EhHttpClient {
       return {
         ok: parsed.ok,
         statusCode: response.statusCode,
-        message: parsed.message.length > 0 ? parsed.message : 'Tag vote submitted',
+        message: parsed.ok ? (parsed.message || 'Tag vote submitted') :
+          galleryResponseError(response, parsed.message || 'Unable to read the tag vote response'),
         fullTag: tag,
         vote: vote,
         redirectedUrl: parsed.redirectedUrl
@@ -1732,6 +1759,37 @@ function isRedirectLimitError(error: Object): boolean {
   return code === 2300047 || String(code) === '2300047';
 }
 
+function galleryResponseError(response: EhHttpResponse, parseError: string = '', checkBody: boolean = false): string {
+  const code = response.statusCode;
+  const headers = response.headers ?? {};
+  if (/\bsadpanda\.jpg\b/i.test(responseHeaderValue(headers, 'content-disposition'))) {
+    return 'Login or Cookie required';
+  }
+  if (code >= 200 && code < 300) {
+    if (response.body.trim().length === 0) {
+      return 'The server returned an empty response';
+    }
+    const warning = checkBody || parseError.length > 0 ? galleryAccessWarning(response.body) : '';
+    return warning.length > 0 ? warning : parseError;
+  }
+  const warning = galleryAccessWarning(response.body);
+  if (warning.length > 0) {
+    return warning;
+  }
+  if (code === 401 || (code >= 300 && code < 400 &&
+    /forums\.e-hentai\.org\/(?:remoteapi\.php|index\.php)/i.test(responseHeaderValue(headers, 'location')))) {
+    return 'Login or Cookie required';
+  }
+  if (code === 407) {
+    return 'Proxy authentication required';
+  }
+  return httpStatusMessage(code, response.body);
+}
+
+function galleryListWarningMessage(warning: string): string {
+  return warning === 'No hits found' ? 'No results' : warning;
+}
+
 function httpStatusMessage(statusCode: number, body: string): string {
   const lower = body.toLowerCase();
   if (statusCode === 403) {
@@ -1810,13 +1868,16 @@ function networkErrorMessage(error: Object): string {
     message = message.substring(7);
   }
   const lower = message.toLowerCase();
-  if (lower.indexOf('timeout') >= 0 || lower.indexOf('timed out') >= 0) {
+  if (/timeout|timed out|\b2300028\b/.test(lower)) {
     return 'Network timeout: please retry or adjust proxy/DNS settings';
   }
-  if (lower.indexOf('unknownhost') >= 0 || lower.indexOf('dns') >= 0) {
+  if (isRedirectLimitError(error)) {
+    return 'Too many redirects: check sign-in or proxy settings';
+  }
+  if (/unknownhost|dns|resolve (?:the )?host|\b2300006\b/.test(lower)) {
     return 'DNS lookup failed: check network, built-in hosts or DoH settings';
   }
-  if (lower.indexOf('ssl') >= 0 || lower.indexOf('tls') >= 0 || lower.indexOf('certificate') >= 0) {
+  if (/ssl|tls|certificate|\b23000(?:35|58|59|60|77)\b/.test(lower)) {
     return 'TLS connection failed: check network interception or domain fronting settings';
   }
   if (lower.indexOf('curlcode result 35') >= 0 || lower.indexOf('curl code 35') >= 0 ||
@@ -1825,6 +1886,9 @@ function networkErrorMessage(error: Object): string {
   }
   if (lower.indexOf('refused') >= 0 || lower.indexOf('proxy') >= 0) {
     return 'Connection refused: check proxy settings';
+  }
+  if (/failed to connect|\b2300007\b/.test(lower)) {
+    return 'Unable to connect to the site';
   }
   return message.length > 0 ? message : 'Network request failed';
 }

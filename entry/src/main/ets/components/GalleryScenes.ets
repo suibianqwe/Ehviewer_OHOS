@@ -1,29 +1,23 @@
+import { openMarkedPage } from '../services/PageMarkNavigation';
+import { PageMarkPanel } from './PageMarkPanel';
+import { PageMark } from '../services/PageMarkStore';
 import { uniformTypeDescriptor as utd } from '@kit.ArkData';
 import { image } from '@kit.ImageKit';
 import { systemShare } from '@kit.ShareKit';
 import { ALL_CATEGORY, GalleryCategory, GalleryDetail, GalleryInfo, GalleryRoute, GallerySite } from '../model/GalleryModels';
 import { SearchBookmarkInfo, ehBookmarkStore } from '../services/EhBookmarkStore';
 import { ehCookieStore } from '../services/EhCookieStore';
-import {
-  EhHttpClient,
-  GalleryListLoadResult,
-  ToggleFavoriteResult,
-} from '../services/EhHttpClient';
+import { EhHttpClient, GalleryListLoadResult, ToggleFavoriteResult } from '../services/EhHttpClient';
 import { DEFAULT_ADVANCE_SEARCH, EhUrl, FavListUrlBuilder, ListMode, ListUrlBuilder, buildJumpSeekUrl } from '../services/EhUrl';
 import { FILTER_RULE_REVISION_KEY, ehFilterStore } from '../services/EhFilterStore';
 import {
-  GALLERY_APPEND_RETRY_DELAYS_MS,
-  galleryPageSignature,
-  isLastGalleryPage,
-  isSuccessfulGalleryPage,
+  GALLERY_APPEND_RETRY_DELAYS_MS, galleryPageSignature, isLastGalleryPage, isSuccessfulGalleryPage,
   repeatsGalleryPage
 } from '../services/GalleryListPagination';
 import { ehHistoryStore } from '../services/EhHistoryStore';
 import { ehLocalFavoritesStore } from '../services/EhLocalFavoritesStore';
 import { DownloadLabel, ehDownloadStore } from '../services/EhDownloadStore';
-import {
-  ehSettingsStore,
-} from '../services/EhSettingsStore';
+import { ehSettingsStore } from '../services/EhSettingsStore';
 import { ehTagTranslationStore } from '../services/EhTagTranslationStore';
 import { AsyncRequestGate } from '../services/HttpRequestLifecycle';
 import { gallerySiteCandidates } from '../services/EhUrl';
@@ -31,126 +25,59 @@ import { DetailSearchRequest } from '../services/GalleryDetailSupport';
 import { CoverSearchSource } from '../model/GalleryModels';
 import { prepareCoverSearchImage } from '../services/CoverSearchSupport';
 import {
-  createGalleryDetailLink,
-  createGalleryDetailLinkFromGallery,
-  createEmptyGalleryDetailLink,
-  GalleryDetailLink,
-  initialDetailForLink,
+  createGalleryDetailLink, createGalleryDetailLinkFromGallery, createEmptyGalleryDetailLink,
+  GalleryDetailLink, initialDetailForLink,
 } from '../services/GalleryDetailSupport';
 import { FavoriteCategoryInfo } from '../services/GalleryListParser';
 import { LocalGallerySearchOptions } from '../services/LocalGallerySearch';
 import {
-  applyAppChromeImmersiveMode,
-  isEmbeddedReaderActive,
-  leaveEmbeddedReaderFullscreen,
-  mainContentWidthFallbackVp,
-  rememberMainContentWidthVp,
+  applyAppChromeImmersiveMode, isEmbeddedReaderActive, leaveEmbeddedReaderFullscreen,
+  mainContentWidthFallbackVp, rememberMainContentWidthVp,
 } from '../services/EhWindowImmersive';
 import {
-  peekPendingContinuationSnapshot,
-  takePendingContinuationSnapshot,
+  peekPendingContinuationSnapshot, takePendingContinuationSnapshot,
 } from '../services/DistributedContinuationService';
 import { readerSessionStore } from '../services/ReaderSessionStore';
 import { LANGUAGE_REVISION_KEY, pushActiveBackHandler, runDetailBackHandler } from '../shared/EhShared';
+import { themePageBackground } from '../shared/EhTheme';
 import {
-  themePageBackground,
-} from '../shared/EhTheme';
-import {
-  uiDialogBlurOptions,
-  uiDialogBlurStyle,
-  uiDialogMaterial,
-  uiDialogSurfaceBackground,
-  uiDialogSurfaceRadius,
-  uiDialogSurfaceShadow,
-  uiMaterialBackground,
+  uiDialogBlurOptions, uiDialogBlurStyle, uiDialogMaterial, uiDialogSurfaceBackground,
+  uiDialogSurfaceRadius, uiDialogSurfaceShadow, uiMaterialBackground,
 } from '../shared/EhUiStyle';
 import { GalleryDetailHostScene } from './GalleryDetailHostScene';
 import { PopupScrim } from './PopupScrim';
 import { BookmarkEditor } from './BookmarkEditor';
 import { FilterSettingsDialog } from './FilterSettingsDialog';
 import { ReaderSessionScene } from './ReaderHostScene';
+import { DOWNLOAD_LABEL_OPTION_ASK, DownloadLabelSelectionDialog } from './DownloadLabelComponents';
 import {
-  DOWNLOAD_LABEL_OPTION_ASK,
-  DownloadLabelSelectionDialog,
-} from './DownloadLabelComponents';
-import {
-  areaDimensionToVp,
-  markCurrentRouteRightPane,
-  normalizeSplitPaneFocus,
-  saveSplitPaneRatio,
-  SPLIT_PANE_BREAKPOINT,
-  SPLIT_PANE_FOCUS_LEFT,
-  SPLIT_PANE_FOCUS_RIGHT,
-  SPLIT_PANE_RATIO_REVISION_KEY,
-  shouldFadeRestoredRightPane,
-  splitPaneCurrentRatio,
-  SplitPaneDivider,
-  splitPaneListWidth,
-  splitPaneModeEnabled,
-  splitPaneRatioForWidth,
-  splitPaneSideWidth,
-  splitPaneWidthFromDrag,
+  areaDimensionToVp, markCurrentRouteRightPane, normalizeSplitPaneFocus, saveSplitPaneRatio,
+  SPLIT_PANE_BREAKPOINT, SPLIT_PANE_FOCUS_LEFT, SPLIT_PANE_FOCUS_RIGHT, SPLIT_PANE_RATIO_REVISION_KEY,
+  shouldFadeRestoredRightPane, splitPaneCurrentRatio, SplitPaneDivider, splitPaneListWidth,
+  splitPaneModeEnabled, splitPaneRatioForWidth, splitPaneSideWidth, splitPaneWidthFromDrag,
   shouldUpdateSplitPaneFocus,
 } from './SplitPaneSupport';
 import {
-  gallerySuggestionUrl,
-  normalizeSubmittedSearchKeyword,
-  searchKeywordForRequest,
-  searchKeywordWithoutTagTokens,
-  searchTagTokenLabel,
-  searchTagTokens,
-  recordSearchHistory,
+  gallerySuggestionUrl, normalizeSubmittedSearchKeyword, searchKeywordForRequest,
+  searchKeywordWithoutTagTokens, searchTagTokenLabel, searchTagTokens, recordSearchHistory,
 } from './GallerySearchScenes';
 import {
-  uiText,
-  uiStatusText,
-  createEmptyGallery,
-  createEmptyDetail,
-  cloneGalleryDetail,
-  cloneGalleryInfos,
-  cloneGalleryInfo,
-  defaultDownloadLabelChoice,
-  applyGalleryFilters,
-  getAbilityContext,
-  saveDefaultDownloadLabelChoice,
-  listModeForRoute,
-  routeUsesKeyword,
-  defaultKeywordForRoute,
-  gallerySearchTitle,
-  effectiveListSite,
-  galleryListFailureMessage,
-  categoryDisplayName,
-  galleryDisplayTitle,
-  toggleGalleryDownload,
-  shouldShowTagTranslations,
+  uiText, uiStatusText, createEmptyGallery, createEmptyDetail, cloneGalleryDetail, cloneGalleryInfos,
+  cloneGalleryInfo, defaultDownloadLabelChoice, applyGalleryFilters, getAbilityContext,
+  saveDefaultDownloadLabelChoice, listModeForRoute, routeUsesKeyword, defaultKeywordForRoute,
+  gallerySearchTitle, effectiveListSite, galleryListFailureMessage, categoryDisplayName,
+  galleryDisplayTitle, toggleGalleryDownload, shouldShowTagTranslations,
 } from '../shared/EhShared';
-import {
-  SearchBookmarkManagerScene,
-} from './GalleryBookmarkScenes';
-import {
-  GalleryCardActionOverlay,
-} from './GalleryOverlayComponents';
+import { SearchBookmarkManagerScene } from './GalleryBookmarkScenes';
+import { GalleryCardActionOverlay } from './GalleryOverlayComponents';
 
 import {
-  SearchResultDraft,
-  NestedSearchFrame,
-  galleryListSceneCache,
-  galleryListNavigationCache,
-  ACCOUNT_DEFAULT_FILTER_DISABLE_FLAGS,
-  createEmptySearchResultDraft,
-  cloneSearchResultDraft,
-  cloneNestedSearchFrames,
-  cloneFavoriteCategories,
-  mergeFavoriteGalleries,
-  mergedFavoriteResultCount,
-  cloneGalleryDetailLink,
-  updateGalleryListScrollCache,
-  favoriteCategoryName,
-  localGalleryFilterRoute,
+  SearchResultDraft, NestedSearchFrame, galleryListSceneCache, galleryListNavigationCache,
+  ACCOUNT_DEFAULT_FILTER_DISABLE_FLAGS, createEmptySearchResultDraft, cloneSearchResultDraft,
+  cloneNestedSearchFrames, cloneFavoriteCategories, mergeFavoriteGalleries, mergedFavoriteResultCount,
+  cloneGalleryDetailLink, updateGalleryListScrollCache, favoriteCategoryName, localGalleryFilterRoute,
 } from './GalleryListSupport';
-import {
-  GalleryListContent,
-} from './GalleryListContent';
+import { GalleryListContent } from './GalleryListContent';
 
 export { CategoryBadge, GalleryListRow, GalleryTagChip, GalleryThumb, GalleryThumbCard } from './GalleryCards';
 
@@ -266,6 +193,8 @@ export struct GalleryListScene {
   @State imageSearchShowExpunged: boolean = false;
   @State searchSubmitted: boolean = false;
   @State showDetail: boolean = false;
+  @State marksVisible: boolean = false;
+  @State marksFavorites: boolean = false;
   @State showReader: boolean = false;
   @State sceneContentWidth: number = 0;
   @State splitListRatio: number = splitPaneCurrentRatio();
@@ -673,6 +602,16 @@ export struct GalleryListScene {
       }
     }
     this.activateBackHandler();
+    this.openShortcutSearch();
+  }
+
+  private openShortcutSearch(): void {
+    if (!this.isSearchResultScene && this.sourceRoute === GalleryRoute.Home &&
+      AppStorage.get<boolean>('ehOpenSearch') === true) {
+      AppStorage.set<boolean>('ehOpenSearch', false);
+      this.resetToTopLevel();
+      this.openSearchScene();
+    }
   }
 
   private restoreEmbeddedContinuationIfPresent(): void {
@@ -727,9 +666,14 @@ export struct GalleryListScene {
 
   onResetVersionChanged(): void {
     this.resetToTopLevel();
+    this.openShortcutSearch();
   }
 
   private handleSystemBack(): boolean {
+    if (this.marksVisible && !this.showReader) {
+      this.marksVisible = false;
+      return true;
+    }
     if (this.filterSettingsVisible) {
       this.closeFilterSettings();
       return true;
@@ -801,6 +745,7 @@ export struct GalleryListScene {
   }
 
   private resetToTopLevel(): void {
+    this.marksVisible = false;
     this.filterSettingsVisible = false;
     this.filterSettingsChanged = false;
     if (this.showReader) {
@@ -2371,6 +2316,10 @@ export struct GalleryListScene {
             },
             onSearchFocus: () => {
             },
+            onMarkedPages: (favorites: boolean) => {
+              this.marksFavorites = favorites;
+              this.marksVisible = true;
+            },
             onFavoriteCatChange: (favCat: number) => {
               this.changeFavoriteCat(favCat);
             },
@@ -2764,6 +2713,22 @@ export struct GalleryListScene {
             })
             .zIndex(40)
             .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseInOut }))
+          }
+
+          if (this.marksVisible && !this.showReader) {
+            PageMarkPanel({
+              startFavorites: this.marksFavorites,
+              onOpen: (mark: PageMark) => {
+                openMarkedPage(mark, () => { this.showReader = true; }, () => {
+                  try {
+                    this.getUIContext().getPromptAction().showToast({ message: uiText('Page unavailable') });
+                  } catch (_error) {
+                    // The route may have changed during ability launch.
+                  }
+                });
+              },
+              onClose: () => { this.marksVisible = false; }
+            }).zIndex(48)
           }
 
           if (this.showReader) {

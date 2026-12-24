@@ -77,6 +77,10 @@ export class GalleryThumbnailDecodeCache {
     return new GalleryThumbnailLease(entry.result, entry.pending, () => {
       entry.references = Math.max(0, entry.references - 1);
       entry.lastUse = ++this.useSequence;
+      if (entry.references === 0 && this.suppressUntil > Date.now() && this.entries.get(key) === entry) {
+        this.entries.delete(key);
+        entry.retired = true;
+      }
       if (entry.retired && entry.references === 0) {
         this.disposeResult(entry);
       }
@@ -90,7 +94,24 @@ export class GalleryThumbnailDecodeCache {
     });
   }
 
+  private suppressUntil: number = 0;
+
+  trimIdle(delay: number): void {
+    this.suppressUntil = Date.now() + delay;
+    this.entries.forEach((entry: ThumbnailEntry, key: string) => {
+      if (entry.references === 0) {
+        this.entries.delete(key);
+        entry.retired = true;
+        this.disposeResult(entry);
+        entry.resolve(null);
+      }
+    });
+  }
+
   prefetch(key: string, loadPath: () => Promise<string>): void {
+    if (Date.now() < this.suppressUntil) {
+      return;
+    }
     const existing = this.entries.get(key);
     if (existing !== undefined) {
       existing.lastUse = ++this.useSequence;

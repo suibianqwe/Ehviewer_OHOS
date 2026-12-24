@@ -117,7 +117,7 @@ export struct ReaderSessionScene {
     this.readerPageLoadRequests.clear();
     this.readerImageRecoveryRequests.clear();
     this.downloadedImageSizes.clear();
-    this.readerPreviewPageSize = 0;
+    this.readerPreviewPageSize = session.previewSize ?? 0;
     this.readerTranslationLoads = [];
     this.readerTranslationLoadPriorities.clear();
     this.readerTranslationRefreshing = [];
@@ -183,8 +183,10 @@ export struct ReaderSessionScene {
   }
 
   private persistSession(): void {
-    readerSessionStore.updateSession(createReaderSessionState(this.detail, this.page, this.statusText,
-      this.detailRequestUrl, this.listRequestUrl, this.site, this.pageIndex, this.readerPages));
+    const session = createReaderSessionState(this.detail, this.page, this.statusText,
+      this.detailRequestUrl, this.listRequestUrl, this.site, this.pageIndex, this.readerPages);
+    session.previewSize = this.readerPreviewPageSize;
+    readerSessionStore.updateSession(session);
   }
 
   private closeReader(): void {
@@ -285,9 +287,11 @@ export struct ReaderSessionScene {
           return;
         }
         if (!result.ok || result.page === null) {
-          this.statusText = 'Page load failed: ' + result.message;
-          this.renderVersion++;
-          this.persistSession();
+          if (this.pageIndex === preview.index) {
+            this.statusText = 'Page load failed: ' + result.message;
+            this.renderVersion++;
+            this.persistSession();
+          }
           return;
         }
         const cacheUrl = result.page.pageUrl.length > 0 ? result.page.pageUrl : preview.pageUrl;
@@ -305,9 +309,11 @@ export struct ReaderSessionScene {
         this.cacheReaderImage(preview.index, result.page);
         this.persistSession();
       }).catch((error: Error) => {
-        this.statusText = 'Page load failed: ' + error.message;
-        this.renderVersion++;
-        this.persistSession();
+        if (this.isReaderPageWanted(preview.index) && this.pageIndex === preview.index) {
+          this.statusText = 'Page load failed: ' + error.message;
+          this.renderVersion++;
+          this.persistSession();
+        }
       });
   }
 
@@ -1153,6 +1159,10 @@ export struct ReaderSessionScene {
       readerPages: this.readerPages,
       readerPreviews: this.detail.previewSet,
       galleryId: this.detail.gid,
+      markTitle: this.detail.title,
+      markToken: this.detail.token,
+      markSite: this.site,
+      markPreviewSize: this.readerPreviewPageSize,
       statusText: this.statusText,
       pageIndex: this.pageIndex,
       totalPages: this.readerTotalPages(),

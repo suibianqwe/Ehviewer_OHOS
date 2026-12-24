@@ -63,12 +63,13 @@ function client({ login = true, response = { statusCode: 200, body: gallery() },
   const cookieUrls = [];
   const cache = [];
   const methods = Function('EhUrl', 'GallerySite', 'ehCookieStore', 'buildFormBody', 'parseCommentPostResponse',
-    'COMMENT_POST_UNCONFIRMED', 'httpStatusMessage', 'SHARED_RESPONSE_CACHE',
+    'COMMENT_POST_UNCONFIRMED', 'galleryResponseError', 'SHARED_RESPONSE_CACHE',
     'return {' + methodSource(clientSource, 'postComment') + '};')(
       EhUrl, GallerySite, {
         getCookieDebugSummaryForUrl: () => ({ hasLogin: login }),
         getCookieHeaderForUrl: (url) => { cookieUrls.push(url); return 'ipb_member_id=42; ipb_pass_hash=fixture'; }
-      }, buildFormBody, parseCommentPostResponse, COMMENT_POST_UNCONFIRMED, (status) => 'HTTP ' + status, cache);
+      }, buildFormBody, parseCommentPostResponse, COMMENT_POST_UNCONFIRMED,
+      (response, fallback = '') => response.statusCode >= 300 ? 'HTTP ' + response.statusCode : fallback, cache);
   return Object.assign(methods, {
     calls, cookieUrls, cache,
     async postFormOnce(...args) {
@@ -87,6 +88,16 @@ test('parses a successful response with production gallery/comment/entity parser
   assert.equal(result.comments[0].id, '9001');
   assert.equal(result.comments[0].user, 'Tester');
   assert.match(result.comments[0].content, /你好 &amp; thanks/);
+});
+
+test('a gallery with comment markup but unreadable rows reports a separate comment error', () => {
+  const failed = parseGalleryDetail(gallery().replace('class="c6"', 'class="changed"'));
+  assert.ok(failed.detail);
+  assert.equal(failed.detail.comments.length, 0);
+  assert.equal(failed.commentWarning, 'Unable to read comments from the gallery page');
+  const empty = parseGalleryDetail(gallery({ comments: false }));
+  assert.equal(empty.commentWarning, '');
+  assert.equal(empty.detail.comments.length, 0);
 });
 
 test('HTTP 200 site validation errors are not mistaken for existing-comment success', () => {

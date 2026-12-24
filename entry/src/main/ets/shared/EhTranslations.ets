@@ -1,3 +1,5 @@
+import { pageMarkText } from './PageMarkText';
+import { galleryRequestStatusZh } from './GalleryRequestStatusText';
 import { i18n } from '@kit.LocalizationKit';
 import { ehSettingsStore } from '../services/EhSettingsStore';
 import { decodeHtmlEntities } from './HtmlEntitySupport';
@@ -106,7 +108,7 @@ export function uiStatusText(text: string): string {
   if (language === 'English') {
     return text;
   }
-  const translated = simplifiedUiStatusText(text);
+  const translated = text.split('\n').map((line: string) => simplifiedUiStatusText(line)).join('\n');
   return language === 'zh-TW' ? traditionalChineseText(translated) : translated;
 }
 
@@ -362,16 +364,16 @@ function simplifiedUiStatusText(text: string): string {
     return '下载：' + text.substring('Downloads: '.length);
   }
   if (text.indexOf('Load failed: ') === 0) {
-    return '加载失败：' + text.substring('Load failed: '.length);
+    return '加载失败：' + simplifiedUiStatusText(text.substring('Load failed: '.length));
   }
   if (text.indexOf('History load failed: ') === 0) {
     return '历史加载失败：' + text.substring('History load failed: '.length);
   }
   if (text.indexOf('Detail load failed: ') === 0) {
-    return '详情加载失败：' + text.substring('Detail load failed: '.length);
+    return '详情加载失败：' + simplifiedUiStatusText(text.substring('Detail load failed: '.length));
   }
   if (text.indexOf('Page load failed: ') === 0) {
-    return '页面加载失败：' + text.substring('Page load failed: '.length);
+    return '页面加载失败：' + simplifiedUiStatusText(text.substring('Page load failed: '.length));
   }
   if (text.indexOf('Sign in failed: ') === 0) {
     return '登录失败：' + text.substring('Sign in failed: '.length);
@@ -401,7 +403,7 @@ function simplifiedUiStatusText(text: string): string {
     return '保存失败：' + text.substring('Save failed: '.length);
   }
   if (text.indexOf('Load more failed: ') === 0) {
-    return '加载更多失败：' + text.substring('Load more failed: '.length);
+    return '加载更多失败：' + simplifiedUiStatusText(text.substring('Load more failed: '.length));
   }
   if (text.indexOf('Download load failed: ') === 0) {
     return '下载列表加载失败：' + text.substring('Download load failed: '.length);
@@ -626,7 +628,8 @@ function simplifiedUiStatusText(text: string): string {
   if (composite !== text) {
     return composite;
   }
-  return zhText(text);
+  const galleryStatusText = galleryRequestStatusZh(text);
+  return galleryStatusText.length > 0 ? galleryStatusText : zhText(text);
 }
 
 interface UiStatusPrefixTranslation {
@@ -717,7 +720,8 @@ function translateCompositeUiStatus(text: string): string {
     const item = UI_STATUS_PREFIX_TRANSLATIONS[i];
     if (text.startsWith(item.source)) {
       const remainder = text.substring(item.source.length);
-      const nested = translateCompositeUiStatus(remainder);
+      const galleryStatus = galleryRequestStatusZh(remainder);
+      const nested = galleryStatus.length > 0 ? galleryStatus : translateCompositeUiStatus(remainder);
       translated = item.target + (nested === remainder ? zhText(remainder) : nested);
       break;
     }
@@ -760,6 +764,8 @@ export function zhText(text: string): string {
   if (previewCountMatch !== null) {
     return previewCountMatch[1] + ' 个缩略图 / ' + previewCountMatch[2] + ' 页';
   }
+  const markText = pageMarkText(text);
+  if (markText.length > 0) return markText;
   switch (text) {
      case 'Ignore certificate errors': return '忽略证书错误';
     case 'Accept self-signed HTTPS certificates': return '接受自签名 HTTPS 证书';
@@ -1912,7 +1918,7 @@ export function zhText(text: string): string {
     case 'Release to refresh': return '松开刷新';
     case 'Refreshing...': return '正在刷新...';
     case 'All pages loaded': return '已加载全部页面';
-    case 'Loading failed. Swipe up to retry': return '加载出错，上滑可重试加载';
+    case 'Swipe up to retry': return '上滑可重试';
     case 'Reached the last page': return '已到达最后一页';
     case 'Waiting for toplist.php': return '等待 toplist.php';
     case 'EH': return 'EH';

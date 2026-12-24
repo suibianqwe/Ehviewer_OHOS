@@ -60,14 +60,41 @@ export struct ReaderPopupBackdrop {
 @Component
 // eslint-disable-next-line @performance/avoid-overusing-custom-component-check
 export struct ReaderImageActionDialog {
+  @Prop bookmarked: boolean = false;
+  @Prop favorited: boolean = false;
+  onMark: (favorite: boolean) => void = () => {};
+  onMarks: () => void = () => {};
   onRefresh: () => void = () => {};
   onShare: () => void = () => {};
   onSaveToAlbum: (result: SaveButtonOnClickResult) => void = (_result: SaveButtonOnClickResult) => {};
   onSave: () => void = () => {};
+  @Builder
+  private markButton(symbol: Resource, label: string, action: number) {
+    Column({ space: 4 }) {
+      SymbolGlyph(symbol).fontSize(20).fontColor([themePrimaryText()])
+      Text(uiText(label)).fontSize(12).fontColor(themePrimaryText()).textAlign(TextAlign.Center)
+        .maxLines(2).minFontSize(10).maxFontSize(12)
+    }
+    .height(64).layoutWeight(1).justifyContent(FlexAlign.Center)
+    .onClick(() => {
+      if (action === 2) {
+        this.onMarks();
+      } else {
+        this.onMark(action === 1);
+      }
+    })
+  }
+
   onPanelMeasured: (width: number, height: number) => void = () => {};
 
   build() {
     Column({ space: 0 }) {
+      Row() {
+        this.markButton($r('sys.symbol.bookmark'), this.bookmarked ? 'Remove page bookmark' : 'Bookmark page', 0)
+        this.markButton($r('sys.symbol.heart'), this.favorited ? 'Unfavorite page' : 'Favorite page', 1)
+        this.markButton($r('sys.symbol.list_bullet'), 'Marked pages', 2)
+      }.width('100%')
+      ReaderMenuDivider()
       ReaderImageActionButton({
         label: uiText('Refresh'),
         symbolIcon: $r('sys.symbol.arrow_clockwise'),

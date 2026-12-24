@@ -383,6 +383,10 @@ export struct ReaderSliderPanel {
 
 @Component
 export struct ReaderImageActionsOverlay {
+  @Prop bookmarked: boolean = false;
+  @Prop favorited: boolean = false;
+  onMark: (favorite: boolean) => void = () => {};
+  onMarks: () => void = () => {};
   @State panelWidth: number = 0;
   @State panelHeight: number = 0;
   onDismiss: () => void = () => {};
@@ -402,6 +406,10 @@ export struct ReaderImageActionsOverlay {
       .zIndex(0)
 
       ReaderImageActionDialog({
+        bookmarked: this.bookmarked,
+        favorited: this.favorited,
+        onMark: this.onMark,
+        onMarks: this.onMarks,
         onRefresh: this.onRefresh,
         onShare: this.onShare,
         onSaveToAlbum: this.onSaveToAlbum,

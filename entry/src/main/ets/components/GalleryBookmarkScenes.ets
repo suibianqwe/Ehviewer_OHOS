@@ -53,6 +53,7 @@ import {
 
 @Component
 export struct FavoriteCategoryDrawer {
+  onPages: (favorites: boolean) => void = () => {};
   @Prop statusBarHeight: number = 0;
   @Prop selectedFavCat: number = FavListUrlBuilder.FAV_CAT_ALL;
   @Prop categories: FavoriteCategoryInfo[] = [];
@@ -78,6 +79,14 @@ export struct FavoriteCategoryDrawer {
       })
 
       List() {
+        ListItem() {
+          SidePanelRow({ title: 'Page favorites', icon: $r('sys.symbol.heart'),
+            onTap: () => { this.onPages(true); } })
+        }
+        ListItem() {
+          SidePanelRow({ title: 'Page bookmarks', icon: $r('sys.symbol.bookmark'),
+            onTap: () => { this.onPages(false); } })
+        }
         ForEach(this.options(), (item: FavoriteCategoryOption) => {
           ListItem() {
             FavoriteCategoryDrawerRow({

@@ -107,7 +107,8 @@ struct Index {
   @StorageProp(STATUS_BAR_HEIGHT_KEY) statusBarHeight: number = 0;
   @StorageProp(LANGUAGE_REVISION_KEY) languageRevision: number = 0;
   @StorageProp(THEME_REVISION_KEY) themeRevision: number = 0;
-  @StorageProp(IDENTITY_AUTH_LOCKED_KEY) identityAuthLocked: boolean = false;
+  @StorageProp('ehQuickAction') @Watch('applyQuickAction') quickAction: string = '';
+  @StorageProp(IDENTITY_AUTH_LOCKED_KEY) @Watch('applyQuickAction') identityAuthLocked: boolean = false;
   @StorageProp(REMOTE_SYNC_DETAIL_VISIBLE_KEY) remoteSyncDetailVisible: boolean = false;
   @StorageProp(TRANSLATION_ERROR_REVISION_KEY) @Watch('onTranslationErrorRevision') translationErrorRevision: number = 0;
   @StorageProp(DAILY_CHECK_IN_FOREGROUND_REVISION_KEY) @Watch('onDailyCheckInForeground')
@@ -447,7 +448,26 @@ struct Index {
     }
   }
 
+  private sessionReady: boolean = false;
+
+  private applyQuickAction(): boolean {
+    if (!this.sessionReady || this.identityAuthLocked || this.quickAction.length === 0) {
+      return false;
+    }
+    const action = this.quickAction;
+    AppStorage.set<string>('ehQuickAction', '');
+    AppStorage.setOrCreate<boolean>('ehOpenSearch', action === 'search');
+    this.drawerVisible = false;
+    this.setRootRoute(action === 'downloads' ? GalleryRoute.Downloads :
+      action === 'favorites' ? GalleryRoute.Favorites : action === 'history' ? GalleryRoute.History : GalleryRoute.Home);
+    return true;
+  }
+
   private applyInitialRoute(): void {
+    this.sessionReady = true;
+    if (this.applyQuickAction()) {
+      return;
+    }
     if (rootNavigationCache.initialized) {
       this.restoreRootRoute();
       return;

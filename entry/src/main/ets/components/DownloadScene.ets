@@ -1,16 +1,10 @@
+import { droppedFile } from '../services/DropSupport';
 import { common } from '@kit.AbilityKit';
 import { curves } from '@kit.ArkUI';
 import { fileUri, picker } from '@kit.CoreFileKit';
+import { GalleryCategory, GalleryDetail, GalleryInfo, GalleryRoute } from '../model/GalleryModels';
 import {
-  GalleryCategory,
-  GalleryDetail,
-  GalleryInfo,
-  GalleryRoute,
-} from '../model/GalleryModels';
-import {
-  DOWNLOAD_LOCATION_APP_FILES,
-  DOWNLOAD_LOCATION_DOWNLOADS,
-  ehDownloadFileStore,
+  DOWNLOAD_LOCATION_APP_FILES, DOWNLOAD_LOCATION_DOWNLOADS, ehDownloadFileStore,
 } from '../services/EhDownloadFileStore';
 import { ehDownloadManager } from '../services/EhDownloadManager';
 import { remoteStorageDownloadDeletionService } from '../services/RemoteStorageDownloadDeletionService';
@@ -20,46 +14,33 @@ import { BrowsePosition, ehBrowsePositionStore } from '../services/EhBrowsePosit
 import { ehSearchHistoryStore } from '../services/EhSearchHistoryStore';
 import { DownloadInfo, DownloadLabel, DownloadProgress, DownloadState, ehDownloadStore } from '../services/EhDownloadStore';
 import {
-  FLOATING_ACTION_HOLDING_HAND_REVISION_KEY,
-  FLOATING_ACTION_SIDE_REVISION_KEY,
-  TRANSLATION_BUTTONS_VISIBLE_KEY,
-  ehSettingsStore,
+  FLOATING_ACTION_HOLDING_HAND_REVISION_KEY, FLOATING_ACTION_SIDE_REVISION_KEY,
+  TRANSLATION_BUTTONS_VISIBLE_KEY, ehSettingsStore,
 } from '../services/EhSettingsStore';
 import {
-  TRANSLATION_ENABLED_KEY,
-  ehTranslationService,
-  translationPriorityForIndex,
+  TRANSLATION_ENABLED_KEY, ehTranslationService, translationPriorityForIndex,
 } from '../services/EhTranslationService';
 import {
-  DownloadRestoreResult,
-  DownloadZipImportResult,
-  restoreDownloadedItemsAndArchives,
+  DownloadRestoreResult, DownloadZipImportResult, restoreDownloadedItemsAndArchives,
+  importDownloadedArchiveAndRegister,
 } from '../services/DownloadZipImportService';
 import {
-  confirmCellularNetworkWarningForSession,
-  shouldConfirmCellularNetworkOperation,
+  confirmCellularNetworkWarningForSession, shouldConfirmCellularNetworkOperation,
 } from '../services/EhCellularNetworkGuard';
 import { DEFAULT_ADVANCE_SEARCH, EhUrl, ListMode } from '../services/EhUrl';
 import { galleryMatchesLocalSearch, LocalGallerySearchOptions } from '../services/LocalGallerySearch';
 import { DetailSearchRequest } from '../services/GalleryDetailSupport';
 import { CoverSearchSource } from '../model/GalleryModels';
 import {
-  createEmptyGalleryDetailLink,
-  createGalleryDetailLink,
-  createGalleryDetailLinkFromGallery,
-  GalleryDetailLink,
-  initialDetailForLink,
+  createEmptyGalleryDetailLink, createGalleryDetailLink, createGalleryDetailLinkFromGallery,
+  GalleryDetailLink, initialDetailForLink,
 } from '../services/GalleryDetailSupport';
 import {
-  applyAppChromeImmersiveMode,
-  isEmbeddedReaderActive,
-  leaveEmbeddedReaderFullscreen,
-  mainContentWidthFallbackVp,
-  rememberMainContentWidthVp,
+  applyAppChromeImmersiveMode, isEmbeddedReaderActive, leaveEmbeddedReaderFullscreen,
+  mainContentWidthFallbackVp, rememberMainContentWidthVp,
 } from '../services/EhWindowImmersive';
 import {
-  peekPendingContinuationSnapshot,
-  takePendingContinuationSnapshot,
+  peekPendingContinuationSnapshot, takePendingContinuationSnapshot,
 } from '../services/DistributedContinuationService';
 import { readerSessionStore } from '../services/ReaderSessionStore';
 import { DOWNLOAD_SORT_OPTIONS, DOWNLOAD_SORT_SETTING_KEY, DOWNLOAD_DRAG_SORT_SETTING_KEY, normalizeDownloadSortMode } from '../services/DownloadSortSupport';
@@ -71,51 +52,22 @@ import { LANGUAGE_REVISION_KEY, STATUS_BAR_HEIGHT_KEY, nextFloatingToolbarOffset
 import { sortedStringKey, toggleStringValue } from '../shared/EhShared';
 import { GalleryCardScrollAnchor } from '../shared/GalleryCardScrollAnchor';
 import {
-  galleryListColumnCount,
-  galleryListColumnsTemplate,
-  galleryListHorizontalPadding,
-  galleryListTopInset,
+  galleryListColumnCount, galleryListColumnsTemplate, galleryListHorizontalPadding, galleryListTopInset,
   galleryListViewportHeight,
 } from '../shared/AdaptiveGalleryListLayout';
 import {
-  cloneGalleryDetail,
-  cloneGalleryInfo,
-  createEmptyDetail,
-  currentGallerySite,
-  defaultDownloadLabelChoice,
-  downloadProgressText,
-  downloadSizeText,
-  DOWNLOAD_STATUS_FILTER_OPTIONS,
-  filterDownloadItems,
-  galleryDetailCardPreferredWidth,
-  galleryListMode,
-  galleryThumbnailPreferredColumnWidth,
-  getAbilityContext,
-  saveDefaultDownloadLabelChoice,
-  uiText,
-  uiStatusText,
+  cloneGalleryDetail, cloneGalleryInfo, createEmptyDetail, currentGallerySite, defaultDownloadLabelChoice,
+  downloadProgressText, downloadSizeText, DOWNLOAD_STATUS_FILTER_OPTIONS, filterDownloadItems,
+  galleryDetailCardPreferredWidth, galleryListMode, galleryThumbnailPreferredColumnWidth,
+  getAbilityContext, saveDefaultDownloadLabelChoice, uiText, uiStatusText,
 } from '../shared/EhShared';
 import {
-  themeAccentTextColor,
-  themeFieldBackground,
-  themeOnPrimaryText,
-  themePageBackground,
-  themePrimaryColor,
-  themePrimaryText,
-  themeSecondaryText,
-  themeShadowColor,
-  themeSurface,
-  themeTertiaryText,
+  themeAccentTextColor, themeFieldBackground, themeOnPrimaryText, themePageBackground, themePrimaryColor,
+  themePrimaryText, themeSecondaryText, themeShadowColor, themeSurface, themeTertiaryText,
 } from '../shared/EhTheme';
 import {
-  uiAdaptiveToolbarHeight,
-  uiButtonMaterial,
-  uiTransparentButtonBackgroundEffect,
-  uiListGap,
-  uiMaterialBackground,
-  uiMaterialForegroundColor,
-  uiRadius,
-  uiSearchFieldHeight,
+  uiAdaptiveToolbarHeight, uiButtonMaterial, uiTransparentButtonBackgroundEffect, uiListGap,
+  uiMaterialBackground, uiMaterialForegroundColor, uiRadius, uiSearchFieldHeight,
 } from '../shared/EhUiStyle';
 import { GalleryHomeNavBarHost, GalleryToolbarOffset, GalleryToolbarOffsetBinding } from './GalleryNavHosts';
 import { PopupScrim } from './PopupScrim';
@@ -125,60 +77,26 @@ import { GalleryDetailHostScene } from './GalleryDetailHostScene';
 import { ReaderSessionScene } from './ReaderHostScene';
 import { BlockingBusyOverlay } from './BlockingBusyOverlay';
 import {
-  DOWNLOAD_LABEL_FILTER_ALL,
-  DOWNLOAD_LABEL_OPTION_ASK,
-  DownloadLabelDrawer,
-  DownloadLabelEditDialog,
-  DownloadLabelManagerScene,
-  DownloadLabelSelectionDialog,
+  DOWNLOAD_LABEL_FILTER_ALL, DOWNLOAD_LABEL_OPTION_ASK, DownloadLabelDrawer, DownloadLabelEditDialog,
+  DownloadLabelManagerScene, DownloadLabelSelectionDialog,
 } from './DownloadLabelComponents';
+import { RightSidePanelLayer, SIDE_PANEL_WIDTH, sidePanelLeft, shouldOpenSidePanel } from './SidePanelComponents';
 import {
-  RightSidePanelLayer,
-  SIDE_PANEL_WIDTH,
-  sidePanelLeft,
-  shouldOpenSidePanel,
-} from './SidePanelComponents';
-import {
-  applyTagSuggestionToKeyword,
-  buildSearchSuggestions,
-  FloatingActionDock,
-  normalizeSubmittedSearchKeyword,
-  recordSearchHistory,
-  SearchActionColumn,
-  SearchAdvancedPanel,
-  SearchSuggestionItem,
-  SearchSuggestionList,
-  SearchSummaryStrip,
+  applyTagSuggestionToKeyword, buildSearchSuggestions, FloatingActionDock,
+  normalizeSubmittedSearchKeyword, recordSearchHistory, SearchActionColumn, SearchAdvancedPanel,
+  SearchSuggestionItem, SearchSuggestionList, SearchSummaryStrip,
 } from './GallerySearchScenes';
+import { FLOATING_ACTION_SIDE_RIGHT, floatingActionAvailableHeight } from './FloatingActionLayoutSupport';
 import {
-  FLOATING_ACTION_SIDE_RIGHT,
-  floatingActionAvailableHeight,
-} from './FloatingActionLayoutSupport';
-import {
-  areaDimensionToVp,
-  markCurrentRouteRightPane,
-  normalizeSplitPaneFocus,
-  saveSplitPaneRatio,
-  SPLIT_PANE_BREAKPOINT,
-  SPLIT_PANE_FOCUS_LEFT,
-  SPLIT_PANE_FOCUS_RIGHT,
-  SPLIT_PANE_RATIO_REVISION_KEY,
-  shouldFadeRestoredRightPane,
-  splitPaneCurrentRatio,
-  SplitPaneDivider,
-  splitPaneListWidth,
-  splitPaneModeEnabled,
-  splitPaneRatioForWidth,
-  splitPaneSideWidth,
-  splitPaneWidthFromDrag,
+  areaDimensionToVp, markCurrentRouteRightPane, normalizeSplitPaneFocus, saveSplitPaneRatio,
+  SPLIT_PANE_BREAKPOINT, SPLIT_PANE_FOCUS_LEFT, SPLIT_PANE_FOCUS_RIGHT, SPLIT_PANE_RATIO_REVISION_KEY,
+  shouldFadeRestoredRightPane, splitPaneCurrentRatio, SplitPaneDivider, splitPaneListWidth,
+  splitPaneModeEnabled, splitPaneRatioForWidth, splitPaneSideWidth, splitPaneWidthFromDrag,
   shouldUpdateSplitPaneFocus,
 } from './SplitPaneSupport';
 
 import {
-  DownloadStatusFilterOverlay,
-  DownloadToolColumn,
-  DownloadCardStatus,
-  DownloadCardState,
+  DownloadStatusFilterOverlay, DownloadToolColumn, DownloadCardStatus, DownloadCardState,
 } from './DownloadComponents';
 
 function normalizeSceneScrollOffset(offset: number): number {
@@ -990,6 +908,24 @@ export struct DownloadScene {
   }
 
   private dropDownloadDrag(event: DragEvent): void {
+    if (this.draggingDownloadGid === 0) {
+      const uri = droppedFile(event, false);
+      const context = getAbilityContext();
+      if (!uri || !context || this.blockingBusyVisible) {
+        event.setResult(DragResult.DRAG_FAILED);
+        return;
+      }
+      event.setResult(DragResult.DRAG_SUCCESSFUL);
+      this.showBlockingBusy('Scanning ZIP archives...');
+      importDownloadedArchiveAndRegister(context, uri, currentGallerySite()).then((count: number) => {
+        this.showFloatingStatus(count > 0 ? 'Restored galleries: ' + count.toString() : 'No downloaded galleries found');
+      }).catch(() => {
+        this.showFloatingStatus('No downloaded galleries found');
+      }).finally(() => {
+        this.hideBlockingBusy();
+      });
+      return;
+    }
     this.draggingDownloadGid = 0;
     if (!this.dragSortEnabled || this.sortMode !== 'Manual') {
       this.downloadReorder.cancel();
@@ -2380,6 +2316,7 @@ export struct DownloadScene {
       }
       .width('100%')
       .height('100%')
+      .onDrop((event: DragEvent) => { this.dropDownloadDrag(event); })
       .backgroundColor(themePageBackground())
       .animation({ duration: this.splitDragging ? 0 : 220, curve: Curve.EaseOut })
       .transition(TransitionEffect.asymmetric(

@@ -66,7 +66,7 @@ export async function importPublicDownloadArchives(context: common.UIAbilityCont
 }
 
 export async function importDownloadedArchiveAndRegister(context: common.UIAbilityContext, zipPath: string,
-  site: GallerySite, gallery: GalleryInfo): Promise<number> {
+  site: GallerySite, gallery?: GalleryInfo): Promise<number> {
   const result = await importPublicDownloadArchives(context, site, [zipPath], gallery);
   if (result.importedGalleries.length <= 0) {
     return 0;
@@ -178,7 +178,8 @@ function listPublicZipFiles(context: common.UIAbilityContext): string[] {
 function filterZipFiles(paths: string[]): string[] {
   const filtered: string[] = [];
   for (let i = 0; i < paths.length; i++) {
-    if (paths[i].toLowerCase().endsWith(ZIP_EXTENSION) && exists(paths[i]) && !isDirectory(paths[i])) {
+    if (paths[i].toLowerCase().endsWith(ZIP_EXTENSION) &&
+      (paths[i].startsWith('file://') || (exists(paths[i]) && !isDirectory(paths[i])))) {
       filtered.push(paths[i]);
     }
   }
@@ -194,7 +195,12 @@ async function importOneArchive(context: common.UIAbilityContext, zipPath: strin
   removeDirectoryTree(workRoot);
   ensureDirectory(extractedRoot);
   try {
-    fs.copyFileSync(zipPath, sandboxZip);
+    const archive = await fs.open(zipPath, fs.OpenMode.READ_ONLY);
+    try {
+      await fs.copyFile(archive.fd, sandboxZip);
+    } finally {
+      await fs.close(archive);
+    }
     const originalSize = await zlib.getOriginalSize(sandboxZip);
     if (originalSize <= 0 || originalSize > MAX_ZIP_UNCOMPRESSED_BYTES) {
       return [];
@@ -203,10 +209,15 @@ async function importOneArchive(context: common.UIAbilityContext, zipPath: strin
       pathSeparatorStrategy: zlib.PathSeparatorStrategy.PATH_SEPARATOR_STRATEGY_REPLACE_BACKSLASH
     };
     await zlib.decompressFile(sandboxZip, extractedRoot, options);
+    // External drops must never overwrite an existing download or its files.
+    const drop = zipPath.startsWith('file://');
+    if (drop) {
+      await ehDownloadStore.ensureLoaded(context);
+    }
     const metadataRoots: string[] = [];
     findMetadataRoots(extractedRoot, 0, metadataRoots);
     if (metadataRoots.length > 0) {
-      return importMetadataRoots(context, metadataRoots);
+      return importMetadataRoots(context, metadataRoots, drop);
     }
 
     const gid = galleryIdFromArchiveName(pathBaseName(zipPath));
@@ -221,6 +232,9 @@ async function importOneArchive(context: common.UIAbilityContext, zipPath: strin
     if (gallery === null || gallery.token.length === 0) {
       return [];
     }
+    if (drop && existingDropTarget(context, gallery)) {
+      return [];
+    }
     const target = ehDownloadFileStore.importGalleryDirectory(context, imageRoot, gallery);
     const restored = ehDownloadFileStore.inspectRestoredGalleryDirectory(target);
     return restored === null ? [] : [restored];
@@ -231,11 +245,18 @@ async function importOneArchive(context: common.UIAbilityContext, zipPath: strin
   }
 }
 
-function importMetadataRoots(context: common.UIAbilityContext, roots: string[]): RestoredDownloadGallery[] {
+function existingDropTarget(context: common.UIAbilityContext, gallery: GalleryInfo): boolean {
+  return ehDownloadStore.getItem(gallery.gid) !== null || exists(ehDownloadFileStore.galleryDirectory(context, gallery));
+}
+
+function importMetadataRoots(context: common.UIAbilityContext, roots: string[], drop: boolean): RestoredDownloadGallery[] {
   const imported: RestoredDownloadGallery[] = [];
   for (let i = 0; i < roots.length; i++) {
     const source = ehDownloadFileStore.inspectRestoredGalleryDirectory(roots[i]);
     if (source === null || source.gallery.gid <= 0 || source.gallery.token.length === 0) {
+      continue;
+    }
+    if (drop && existingDropTarget(context, source.gallery)) {
       continue;
     }
     const target = ehDownloadFileStore.importGalleryDirectory(context, roots[i], source.gallery);

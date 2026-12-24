@@ -103,6 +103,11 @@ export class EhHistoryStore {
   private loaded: boolean = false;
   private loadPromise: Promise<void> | null = null;
 
+  galleryForReader(gid: number): GalleryInfo | undefined {
+    const gallery = this.items.find((item: GalleryInfo) => item.gid === gid);
+    return gallery === undefined ? undefined : cloneGalleryInfo(gallery);
+  }
+
   getItems(): GalleryInfo[] {
     const cloned = cloneGalleryInfos(this.items);
     cloned.sort((left: GalleryInfo, right: GalleryInfo): number => {

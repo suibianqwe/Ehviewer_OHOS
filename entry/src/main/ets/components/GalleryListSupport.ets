@@ -278,32 +278,21 @@ export async function copyImageSearchSourceToCache(sourceUri: string): Promise<s
     return '';
   }
   const targetPath = context.cacheDir + '/image_search_' + Date.now().toString() + imageSearchExtension(sourceUri);
-  let sourceFd = -1;
-  let targetFd = -1;
+  let source: fs.File | undefined = undefined;
   try {
-    const sourceFile = fs.openSync(sourceUri, fs.OpenMode.READ_ONLY);
-    sourceFd = sourceFile.fd;
-    const stat = fs.statSync(sourceFd);
-    const buffer = new ArrayBuffer(stat.size);
-    fs.readSync(sourceFd, buffer);
-    const targetFile = fs.openSync(targetPath, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);
-    targetFd = targetFile.fd;
-    fs.writeSync(targetFd, buffer);
+    source = await fs.open(sourceUri, fs.OpenMode.READ_ONLY);
+    const stat = await fs.stat(source.fd);
+    if (stat.size <= 0 || stat.size > 32 * 1024 * 1024) {
+      return '';
+    }
+    await fs.copyFile(source.fd, targetPath);
     return targetPath;
-  } catch (error) {
+  } catch (_error) {
+    await fs.unlink(targetPath).catch(() => {});
     return '';
   } finally {
-    if (sourceFd >= 0) {
-      try {
-        fs.closeSync(sourceFd);
-      } catch (error) {
-      }
-    }
-    if (targetFd >= 0) {
-      try {
-        fs.closeSync(targetFd);
-      } catch (error) {
-      }
+    if (source !== undefined) {
+      await fs.close(source).catch(() => {});
     }
   }
 }

@@ -729,34 +729,59 @@ function parseResultCount(body: string): string {
   return match === null ? '' : match[1].trim();
 }
 
+export function galleryAccessWarning(body: string): string {
+  const lower = body.toLowerCase();
+  if (/\bip address (?:has been|is) temporarily banned\b/.test(lower)) {
+    const duration = /\bban expires in\s+((?:\d+\s+(?:days?|hours?|minutes?|seconds?)(?:\s*(?:,|and)\s*)?)+)/i
+      .exec(cleanText(body));
+    return duration === null ? 'IP temporarily banned' : 'IP temporarily banned: ' +
+      (duration[1].match(/\d+\s+(?:days?|hours?|minutes?|seconds?)/gi) ?? []).join(', ');
+  }
+  if (/\bip address (?:has been|is) banned\b/.test(lower)) {
+    return 'IP banned';
+  }
+  if (lower.includes('this gallery is pining for the fjords') || lower.includes('this gallery has been removed')) {
+    return 'Gallery removed';
+  }
+  if (lower.includes('this gallery is unavailable')) {
+    return 'Gallery unavailable';
+  }
+  if (lower.includes('exceeded your image viewing limits') || lower.includes('509 bandwidth limit exceeded')) {
+    return 'Image limit reached: wait for quota reset or use original site settings';
+  }
+  if (lower.includes('please wait') && lower.includes('seconds')) {
+    return 'Server asked to wait before retrying';
+  }
+  if (/challenges\.cloudflare\.com|\/cdn-cgi\/challenge-platform\/|cf[_-]chl[_-]|checking your browser|<title>\s*just a moment/i
+    .test(body)) {
+    return 'Site verification required; use web sign in';
+  }
+  if (lower.includes('content warning') || lower.includes('(and if you choose to ignore this warning')) {
+    return 'Content warning page returned; retry after Cookie refresh';
+  }
+  if (lower.includes('sadpanda.jpg') ||
+    (lower.includes('ipb_member_id') && /\blog[ -]?in\b|\bsign[ -]?in\b/.test(lower))) {
+    return 'Login or Cookie required';
+  }
+  return '';
+}
+
 function parseWarning(body: string): string {
-  if (body.length > 0 && body.indexOf('<') < 0) {
-    return 'Response is not HTML; check content encoding or network interception';
+  const accessWarning = galleryAccessWarning(body);
+  if (accessWarning.length > 0) {
+    return accessWarning;
   }
   if (body.indexOf('No hits found') >= 0) {
     return 'No hits found';
   }
-  if (body.indexOf('Your IP address has been temporarily banned') >= 0) {
-    return 'IP temporarily banned';
-  }
-  if (body.indexOf('Your IP address has been banned') >= 0) {
-    return 'IP banned';
-  }
-  if (body.indexOf('Please wait') >= 0 && body.indexOf('seconds') >= 0) {
-    return 'Server asked to wait before retrying';
-  }
-  if (body.indexOf('cloudflare') >= 0 || body.indexOf('Cloudflare') >= 0) {
-    return 'Blocked by Cloudflare or browser challenge';
-  }
-  if (body.indexOf('Content Warning') >= 0 || body.indexOf('content warning') >= 0 ||
-    body.indexOf('nw=') >= 0) {
-    return 'Content warning page returned; retry after Cookie refresh';
-  }
-  if (body.indexOf('login') >= 0 && body.indexOf('ipb_member_id') >= 0) {
-    return 'Login or Cookie required';
-  }
   if (body.indexOf('You do not have any watched tags') >= 0) {
     return 'No watched tags';
+  }
+  if (body.trim().length === 0) {
+    return 'The server returned an empty response';
+  }
+  if (body.indexOf('<') < 0) {
+    return 'Response is not HTML; check content encoding or network interception';
   }
   return 'No gallery rows parsed';
 }

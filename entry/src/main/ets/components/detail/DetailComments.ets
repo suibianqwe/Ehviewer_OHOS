@@ -1,5 +1,5 @@
 import { GalleryComment } from '../../model/GalleryModels';
-import { uiText } from '../../shared/EhShared';
+import { uiStatusText, uiText } from '../../shared/EhShared';
 import { themeAccentTextColor, themePrimaryText, themeSecondaryText, themeSurface } from '../../shared/EhTheme';
 import { GalleryCommentRow } from './CommentComponents';
 import { uiCapsuleButtonBackground, uiRadius } from '../../shared/EhUiStyle';
@@ -13,6 +13,7 @@ export struct DetailComments {
   @StorageProp(COMMENT_BLACKLIST_REVISION_KEY) @Watch('refreshVisibleComments') blacklistRevision: number = 0;
   @Prop @Watch('refreshVisibleComments') comments: GalleryComment[] = [];
   @Prop isDetailLoaded: boolean = false;
+  @Prop statusText: string = '';
   @Prop translateComments: boolean = false;
   onComments: () => void = () => {};
   onVoteComment: (comment: GalleryComment, vote: number) => void = (_comment: GalleryComment, _vote: number) => {};
@@ -35,7 +36,11 @@ export struct DetailComments {
           .fontWeight(FontWeight.Medium)
           .fontColor(themePrimaryText())
           .layoutWeight(1)
-        if (!this.isDetailLoaded) {
+        if (this.statusText.length > 0) {
+          Text(uiStatusText('Comments unavailable'))
+            .fontSize(13)
+            .fontColor(themeSecondaryText())
+        } else if (!this.isDetailLoaded) {
           Text(uiText('Loading...'))
             .fontSize(13)
             .fontColor(themeSecondaryText())
@@ -70,12 +75,16 @@ export struct DetailComments {
         }
       })
 
-      if (!this.isDetailLoaded) {
+      if (this.statusText.length > 0 && this.statusText !== 'Comments unavailable') {
+        Text(uiStatusText(this.statusText))
+          .fontSize(13)
+          .fontColor(themeSecondaryText())
+      } else if (!this.isDetailLoaded && this.statusText.length === 0) {
         Text(uiText('Loading comments...'))
           .fontSize(13)
           .fontColor(themeSecondaryText())
-      } else if (this.visibleCommentItems.length === 0) {
-        Text(uiText('No comments'))
+      } else if (this.isDetailLoaded && this.visibleCommentItems.length === 0) {
+        Text(uiStatusText(this.comments.length > 0 ? 'Comments hidden by the local blacklist' : 'No comments'))
           .fontSize(13)
           .fontColor(themeSecondaryText())
       } else {

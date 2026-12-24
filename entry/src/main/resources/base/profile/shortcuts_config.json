@@ -1,0 +1,64 @@
+{
+  "shortcuts": [
+    {
+      "shortcutId": "search",
+      "label": "$string:shortcut_search",
+      "icon": "$media:shortcut_search",
+      "wants": [
+        {
+          "bundleName": "yt.ehviewer.huawei",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "ehQuickAction": "search"
+          }
+        }
+      ]
+    },
+    {
+      "shortcutId": "downloads",
+      "label": "$string:shortcut_downloads",
+      "icon": "$media:shortcut_downloads",
+      "wants": [
+        {
+          "bundleName": "yt.ehviewer.huawei",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "ehQuickAction": "downloads"
+          }
+        }
+      ]
+    },
+    {
+      "shortcutId": "favorites",
+      "label": "$string:shortcut_favorites",
+      "icon": "$media:shortcut_favorites",
+      "wants": [
+        {
+          "bundleName": "yt.ehviewer.huawei",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "ehQuickAction": "favorites"
+          }
+        }
+      ]
+    },
+    {
+      "shortcutId": "history",
+      "label": "$string:shortcut_history",
+      "icon": "$media:shortcut_history",
+      "wants": [
+        {
+          "bundleName": "yt.ehviewer.huawei",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "ehQuickAction": "history"
+          }
+        }
+      ]
+    }
+  ]
+}

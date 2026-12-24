@@ -851,16 +851,17 @@ export struct ReaderContinuousImageItem {
             .hitTestBehavior(HitTestMode.None)
         }
       }
-      if (this.imageUrl().length === 0 || this.isImageLoading()) {
-        ReaderStatusView({ failed: false, compact: true, progress: this.downloadProgress })
-      } else if (this.isFailed()) {
+      if (this.isFailed()) {
         ReaderStatusView({
           failed: true,
           compact: true,
+          statusText: this.statusText,
           onRetry: () => {
             this.retryImage();
           }
         })
+      } else if (this.imageUrl().length === 0 || this.isImageLoading()) {
+        ReaderStatusView({ failed: false, compact: true, progress: this.downloadProgress })
       }
     }
     .width('100%')

@@ -6,7 +6,7 @@ import {
   ehTranslationService
 } from '../../../services/EhTranslationService';
 import { TRANSLATION_BUTTONS_VISIBLE_KEY } from '../../../services/EhSettingsStore';
-import { nextFloatingToolbarOffset, uiText } from '../../../shared/EhShared';
+import { nextFloatingToolbarOffset, uiStatusText, uiText } from '../../../shared/EhShared';
 import { ArrayDataSource } from '../../../shared/ListDataSource';
 import { buildCommentListItems, CommentListItem } from '../../../services/CommentListSupport';
 import {
@@ -35,8 +35,10 @@ export struct CommentsScene {
   @Prop commentDraft: string = '';
   @Prop commentPosting: boolean = false;
   @Prop commentPostStatus: string = '';
+  @Prop commentLoadStatus: string = '';
   onCommentDraftChange: (value: string) => void = (_value: string) => {};
   onPostComment: () => void = () => {};
+  onRetry: () => void = () => {};
   onBack: () => void = () => {};
   onVoteComment: (comment: GalleryComment, vote: number) => void = (_comment: GalleryComment, _vote: number) => {};
   onOpenGalleryLink: (url: string) => void = (_url: string) => {};
@@ -168,7 +170,11 @@ export struct CommentsScene {
         Column() {
           PlaceholderScene({
             title: uiText('Comments'),
-            detail: uiText('No comments')
+            detail: this.commentLoadStatus.length > 0 ? uiStatusText(this.commentLoadStatus) :
+              uiStatusText(this.comments.length > 0 ? 'Comments hidden by the local blacklist' : 'No comments'),
+            retryAvailable: this.commentLoadStatus.length > 0 &&
+              !this.commentLoadStatus.startsWith('Loading') && !this.commentLoadStatus.startsWith('Refreshing'),
+            onRetry: this.onRetry
           })
         }
         .width('100%')
@@ -287,7 +293,9 @@ export struct CommentsScene {
 // eslint-disable-next-line @performance/avoid-overusing-custom-component-check
 export struct PlaceholderScene {
   title: string = '';
-  detail: string = '';
+  @Prop detail: string = '';
+  @Prop retryAvailable: boolean = false;
+  onRetry: () => void = () => {};
 
   build() {
     Column() {
@@ -302,6 +310,11 @@ export struct PlaceholderScene {
         .textAlign(TextAlign.Center)
         .margin({ top: 10 })
         .width('80%')
+      if (this.retryAvailable) {
+        Button(uiText('Refresh'))
+          .margin({ top: 14 })
+          .onClick(() => this.onRetry())
+      }
     }
     .width('100%')
     .height('100%')

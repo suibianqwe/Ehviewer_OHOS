@@ -20,6 +20,7 @@ const LARGE_PREVIEW_NEW_PATTERN: RegExp =
 export interface GalleryDetailParseResult {
   detail: GalleryDetail | null;
   warning: string;
+  commentWarning?: string;
 }
 
 interface StyleOffset {
@@ -87,7 +88,10 @@ export function parseGalleryDetail(body: string): GalleryDetailParseResult {
   };
 
   parseDetailInfo(detail, body);
-  return { detail: detail, warning: '' };
+  const commentWarning = detail.comments.length === 0 &&
+    (/<a\b[^>]*\bname=["']c\d+["']/i.test(body) || /class=["'][^"']*\bc6\b/i.test(body)) ?
+    'Unable to read comments from the gallery page' : '';
+  return { detail: detail, warning: '', commentWarning: commentWarning };
 }
 
 function parseNewerGalleryVersions(body: string, currentGid: number): GalleryVersion[] {

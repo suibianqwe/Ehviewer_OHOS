@@ -11,6 +11,22 @@
     {
       "name": "EntryAbility_label",
       "value": "EhViewer"
+    },
+    {
+      "name": "shortcut_search",
+      "value": "搜尋"
+    },
+    {
+      "name": "shortcut_downloads",
+      "value": "下載"
+    },
+    {
+      "name": "shortcut_favorites",
+      "value": "收藏"
+    },
+    {
+      "name": "shortcut_history",
+      "value": "歷史"
     }
   ]
 }

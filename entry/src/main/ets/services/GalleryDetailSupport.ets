@@ -56,6 +56,7 @@ export interface GalleryDetailModuleLoadResult {
   url: string;
   statusText: string;
   detail: GalleryDetail;
+  commentWarning?: string;
 }
 
 interface ParsedGalleryDetailUrl {
@@ -120,10 +121,10 @@ export function initialDetailForLink(link: GalleryDetailLink): GalleryDetail {
 }
 
 export async function loadGalleryDetailModule(client: EhHttpClient,
-  link: GalleryDetailLink): Promise<GalleryDetailModuleLoadResult> {
+  link: GalleryDetailLink, forceReload: boolean = false): Promise<GalleryDetailModuleLoadResult> {
   const initial = initialDetailForLink(link);
   const result: GalleryDetailLoadResult = await client.loadGalleryDetail(link.gid, link.token, 0, link.site,
-    link.referer);
+    link.referer, forceReload);
   if (!result.ok || result.detail === null) {
     return {
       ok: false,
@@ -136,7 +137,8 @@ export async function loadGalleryDetailModule(client: EhHttpClient,
     ok: true,
     url: result.url.length > 0 ? result.url : link.url,
     statusText: 'Detail loaded',
-    detail: mergeLoadedGalleryDetail(result.detail, initial)
+    detail: mergeLoadedGalleryDetail(result.detail, initial),
+    commentWarning: result.commentWarning
   };
 }
 

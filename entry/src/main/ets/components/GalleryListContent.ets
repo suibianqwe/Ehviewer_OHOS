@@ -1,3 +1,5 @@
+import { droppedFile } from '../services/DropSupport';
+import { uniformTypeDescriptor } from '@kit.ArkData';
 import { curves } from '@kit.ArkUI';
 import { KeyCode } from '@ohos.multimodalInput.keyCode';
 import { GalleryCategory, GalleryInfo } from '../model/GalleryModels';
@@ -180,6 +182,7 @@ export struct GalleryListContent {
   };
   onSearchFocus: () => void = () => {
   };
+  onMarkedPages: (favorites: boolean) => void = () => {};
   onFavoriteCatChange: (favCat: number) => void = (_favCat: number) => {
   };
   onFavoriteDrawerOpen: () => void = () => {
@@ -253,6 +256,7 @@ export struct GalleryListContent {
   @State seekDayDraft: string = '';
   @State jumpPanelVisible: boolean = false;
   @State jumpPopupHeight: number = 0;
+  @State droppedImageUri: string = '';
   @State imageSearchPanelVisible: boolean = false;
   @State imageSearchPopupWidth: number = 0;
   @State imageSearchPopupHeight: number = 0;
@@ -746,7 +750,17 @@ export struct GalleryListContent {
     this.imageSearchPanelVisible = true;
   }
 
+  private acceptImage(event: DragEvent): void {
+    const uri = this.useLocalSearchBar || this.imageSearchPanelVisible ? '' : droppedFile(event, true);
+    event.setResult(uri.length > 0 ? DragResult.DRAG_SUCCESSFUL : DragResult.DRAG_FAILED);
+    if (uri.length > 0) {
+      this.droppedImageUri = uri;
+      this.openImageSearchPanel();
+    }
+  }
+
   private closeImageSearchPanel(): void {
+    this.droppedImageUri = '';
     this.imageSearchPanelVisible = false;
   }
 
@@ -1512,9 +1526,21 @@ export struct GalleryListContent {
         .width('100%')
         .height(44)
         .justifyContent(FlexAlign.Center)
-      } else if (this.appendFailed || this.appendExhausted) {
+      } else if (this.appendFailed) {
+        Column({ space: 4 }) {
+          Text(uiStatusText(this.statusText))
+            .fontSize(13)
+            .fontColor(themeSecondaryText())
+            .textAlign(TextAlign.Center)
+          Text(uiText('Swipe up to retry'))
+            .fontSize(12)
+            .fontColor(themePlaceholderColor())
+        }
+        .width('100%')
+        .padding({ top: 10, bottom: 10, left: 16, right: 16 })
+      } else if (this.appendExhausted) {
         Row() {
-          Text(uiText(this.appendFailed ? 'Loading failed. Swipe up to retry' : 'Reached the last page'))
+          Text(uiText('Reached the last page'))
             .fontSize(13)
             .fontColor(themePlaceholderColor())
             .textAlign(TextAlign.Center)
@@ -1541,7 +1567,8 @@ export struct GalleryListContent {
           this.searchSuggestionPlaceholder()
         }
       } else if (this.galleries.length === 0) {
-        if (this.isLoadingMore || this.appendFailed || this.appendExhausted) {
+        if (this.isLoadingMore || this.appendFailed ||
+          (this.appendExhausted && this.statusText !== 'No results' && this.statusText !== 'No watched tags')) {
           ListItem() {
             this.galleryListFooter()
           }
@@ -1777,6 +1804,8 @@ export struct GalleryListContent {
       }
       .width('100%')
       .height('100%')
+      .allowDrop([uniformTypeDescriptor.UniformDataType.IMAGE])
+      .onDrop((event: DragEvent) => { this.acceptImage(event); })
       .onAreaChange((_oldArea: Area, newArea: Area) => {
         this.updateContentWidth(this.layoutWidthHint >= 240 ? this.layoutWidthHint : newArea.width as number);
         const h = newArea.height as number;
@@ -1797,6 +1826,10 @@ export struct GalleryListContent {
           }
         }) {
           FavoriteCategoryDrawer({
+            onPages: (favorites: boolean) => {
+              this.closeFavoriteDrawer();
+              this.onMarkedPages(favorites);
+            },
             statusBarHeight: this.statusBarVp(),
             selectedFavCat: this.favoriteCat,
             categories: this.favoriteCategories,
@@ -1982,6 +2015,7 @@ export struct GalleryListContent {
           })
 
           ImageSearchPanel({
+            initialUri: this.droppedImageUri,
             panelWidth: this.imageSearchPanelWidth(),
             panelMaxHeight: this.imageSearchPanelMaxHeight(),
             onClose: () => {
@@ -2298,7 +2332,8 @@ export struct GalleryListStateView {
         .margin({ top: 14 })
 
       if (this.statusText.length > 0) {
-        Text(uiStatusText(this.statusText))
+        Text(uiStatusText(this.statusText.startsWith('Load failed: ') ?
+          this.statusText.substring('Load failed: '.length) : this.statusText))
           .fontSize(13)
           .fontColor(themeSecondaryText())
           .lineHeight(20)

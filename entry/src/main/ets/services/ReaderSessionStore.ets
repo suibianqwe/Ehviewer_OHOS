@@ -4,6 +4,7 @@ import { cloneGalleryDetail, cloneGalleryPage, cloneGalleryPreviews } from '../s
 export const READER_SESSION_REVISION_KEY: string = 'readerSessionRevision';
 
 export interface ReaderSessionState {
+  previewSize?: number;
   detail: GalleryDetail;
   page: GalleryPage;
   pages: ReaderSessionPageState[];
@@ -66,6 +67,7 @@ function cloneReaderSessionState(state: ReaderSessionState): ReaderSessionState 
   detail.previewSet = cloneGalleryPreviews(state.detail.previewSet);
   return {
     detail: detail,
+    previewSize: state.previewSize,
     page: cloneGalleryPage(state.page),
     pages: cloneReaderSessionPages(state.pages),
     statusText: state.statusText,

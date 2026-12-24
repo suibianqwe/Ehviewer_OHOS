@@ -1,3 +1,4 @@
+import { respondToMemory } from '../services/MemoryPressure';
 import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { preferences } from '@kit.ArkData';
@@ -99,15 +100,28 @@ export default class EntryAbility extends UIAbility {
   private maxBottomAvoidPx: number = 0;
   private lastTopAvoidPx: number = 0;
 
+  onMemoryLevel(level: AbilityConstant.MemoryLevel): void {
+    respondToMemory(level);
+  }
+
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     networkRequestDiagnostics.initialize(this.context.filesDir);
     ehFaultLogStore.initialize(this.context, launchParam);
     this.captureDownloadDirectory(want);
+    this.captureQuickAction(want);
     this.captureContinuation(want);
+  }
+
+  private captureQuickAction(want: Want): void {
+    const action = want.parameters?.['ehQuickAction'];
+    if (typeof action === 'string' && ['search', 'downloads', 'favorites', 'history'].includes(action)) {
+      AppStorage.setOrCreate<string>('ehQuickAction', action);
+    }
   }
 
   onNewWant(want: Want): void {
     this.captureDownloadDirectory(want);
+    this.captureQuickAction(want);
     this.captureContinuation(want);
     this.openPendingDownloadDirectory();
   }

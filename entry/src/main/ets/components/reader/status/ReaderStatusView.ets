@@ -1,11 +1,12 @@
-import { uiText } from '../../../shared/EhShared';
+import { uiStatusText, uiText } from '../../../shared/EhShared';
 import { themeOnPrimarySecondaryText, themeScrimColor } from '../../../shared/EhTheme';
 
 @Component
 export struct ReaderStatusView {
-  failed: boolean = false;
+  @Prop failed: boolean = false;
   compact: boolean = false;
   @Prop progress: number = -1;
+  @Prop statusText: string = '';
   onRetry: () => void = () => {};
 
   private iconSize(): number {
@@ -53,9 +54,13 @@ export struct ReaderStatusView {
           .borderRadius(this.iconSize() / 2)
       }
       if (!this.compact || this.failed) {
-        Text(this.failed ? uiText('Image page failed to load') : uiText('Image page is loading'))
+        Text(this.failed ?
+          (this.statusText.toLowerCase().includes('failed') ? uiStatusText(this.statusText) :
+            uiText('Image page failed to load')) : uiText('Image page is loading'))
           .fontSize(16)
           .fontColor('#98A2B3')
+          .textAlign(TextAlign.Center)
+          .constraintSize({ maxWidth: '90%' })
       }
     }
     .justifyContent(FlexAlign.Center)

@@ -63,6 +63,7 @@ export struct GalleryDetailOverlayScene {
   @Prop commentDraft: string = '';
   @Prop commentPosting: boolean = false;
   @Prop commentPostStatus: string = '';
+  @Prop commentLoadWarning: string = '';
   onCommentDraftChange: (value: string) => void = (_value: string) => {};
   onPostComment: () => void = () => {};
   @Prop detail: GalleryDetail = createEmptyDetail();
@@ -131,6 +132,7 @@ export struct GalleryDetailOverlayScene {
         isDetailLoaded: this.isDetailLoaded,
         isFavorited: this.isFavorited,
         statusText: this.statusText,
+        commentLoadWarning: this.commentLoadWarning,
         requestUrl: this.requestUrl,
         downloadText: this.downloadText,
         archivePanelVisible: this.archivePanelVisible,
@@ -199,6 +201,8 @@ export struct GalleryDetailOverlayScene {
           commentDraft: this.commentDraft,
           commentPosting: this.commentPosting,
           commentPostStatus: this.commentPostStatus,
+          commentLoadStatus: this.isDetailLoaded ? this.commentLoadWarning : this.statusText,
+          onRetry: () => { this.onRefreshDetail(() => {}); },
           onCommentDraftChange: this.onCommentDraftChange,
           onPostComment: this.onPostComment,
           comments: this.detail.comments,
@@ -225,6 +229,7 @@ export struct GalleryDetailScene {
   @Prop isDetailLoaded: boolean = false;
   @Prop isFavorited: boolean = false;
   @Prop statusText: string = '';
+  @Prop commentLoadWarning: string = '';
   @Prop requestUrl: string = '';
   @Prop downloadText: string = 'Download';
   @Prop archivePanelVisible: boolean = false;
@@ -498,6 +503,17 @@ export struct GalleryDetailScene {
               })
             }
             .reuseId('detail-header')
+            if (this.statusText.startsWith('Detail load failed: ') ||
+              this.statusText.startsWith('Preview page load failed: ')) {
+              ListItem() {
+                Text(uiStatusText(this.statusText))
+                  .fontSize(14)
+                  .fontColor(themeDangerText())
+                  .width('100%')
+                  .padding(16)
+              }
+              .reuseId('detail-load-failure')
+            }
             ListItem() {
               DetailInfoBlock({
                 detail: this.detail,
@@ -542,6 +558,8 @@ export struct GalleryDetailScene {
               DetailComments({
                 comments: this.detail.comments,
                 isDetailLoaded: this.isDetailLoaded,
+                statusText: this.isDetailLoaded ? this.commentLoadWarning :
+                  (this.statusText.startsWith('Detail load failed: ') ? 'Comments unavailable' : ''),
                 translateComments: this.translationEnabled,
                 onComments: this.onComments,
                 onVoteComment: this.onVoteComment,

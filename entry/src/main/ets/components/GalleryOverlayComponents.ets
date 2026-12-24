@@ -44,6 +44,17 @@ import {
 
 @Component
 export struct ImageSearchPanel {
+  @Prop initialUri: string = '';
+
+  aboutToAppear(): void {
+    if (this.initialUri.length > 0) {
+      this.usePickedUri(this.initialUri, true).catch(() => {
+        this.busy = false;
+        this.statusText = 'Image selection failed';
+      });
+    }
+  }
+
   @Prop panelWidth: number = 320;
   @Prop panelMaxHeight: number = 420;
   onClose: () => void = () => {

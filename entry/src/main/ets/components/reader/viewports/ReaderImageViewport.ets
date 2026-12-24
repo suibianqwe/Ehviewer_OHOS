@@ -1006,23 +1006,25 @@ export struct ReaderImageViewport {
         }
         .width('100%')
         .height('100%')
-        if (this.isImageLoading()) {
-          ReaderStatusView({ failed: false, compact: false, progress: this.downloadProgress })
-            .zIndex(2)
-        } else if (this.isFailed()) {
+        if (this.isFailed()) {
           ReaderStatusView({
             failed: true,
             compact: false,
+            statusText: this.statusText,
             onRetry: () => {
               this.retryImage();
             }
           })
+            .zIndex(2)
+        } else if (this.isImageLoading()) {
+          ReaderStatusView({ failed: false, compact: false, progress: this.downloadProgress })
             .zIndex(2)
         }
       } else {
         ReaderStatusView({
           failed: this.isFailed(),
           compact: false,
+          statusText: this.statusText,
           progress: this.downloadProgress,
           onRetry: () => {
             this.retryImage();

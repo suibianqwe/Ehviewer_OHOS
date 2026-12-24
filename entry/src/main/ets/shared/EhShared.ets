@@ -1907,12 +1907,10 @@ function gallerySiteName(site: GallerySite): string {
 }
 
 export function galleryListFailureMessage(result: GalleryListLoadResult, site: GallerySite): string {
-  if (result.statusCode >= 200 && result.statusCode < 300) {
-    return 'No results';
-  }
-  const status = result.statusCode > 0 ? 'HTTP ' + result.statusCode.toString() + ', ' : '';
-  const url = result.url.length > 0 ? ', ' + result.url : '';
-  return 'Load failed: ' + gallerySiteName(site) + ', ' + status + result.message + url;
+  const message = result.message.length > 0 ? result.message : 'Gallery request failed';
+  const status = result.statusCode >= 300 && !message.includes('HTTP ' + result.statusCode.toString()) ?
+    ' · HTTP ' + result.statusCode.toString() : '';
+  return 'Load failed: ' + message + '\n' + gallerySiteName(site) + status;
 }
 
 export function withGalleryListMessage(result: GalleryListLoadResult, message: string): GalleryListLoadResult {

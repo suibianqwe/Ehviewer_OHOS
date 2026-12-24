@@ -1,3 +1,4 @@
+import { respondToMemory } from '../services/MemoryPressure';
 import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want, common } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import {
@@ -32,6 +33,10 @@ export default class ReaderAbility extends UIAbility {
   private readerWindow: window.Window | undefined = undefined;
   private appWasBackground: boolean = false;
   private windowStateRestoreStarted: boolean = false;
+
+  onMemoryLevel(level: AbilityConstant.MemoryLevel): void {
+    respondToMemory(level);
+  }
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     networkRequestDiagnostics.initialize(this.context.filesDir);

@@ -1,3 +1,7 @@
+import { PageMark, pageMarks } from '../services/PageMarkStore';
+import { PageMarkPanel } from './PageMarkPanel';
+import { MEMORY_PRESSURE_KEY } from '../services/MemoryPressure';
+import { readerMotionRate, configureReaderSwiper } from '../services/ReaderMotionRate';
 import { window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { uniformTypeDescriptor as utd } from '@kit.ArkData';
@@ -9,23 +13,13 @@ import { systemShare } from '@kit.ShareKit';
 import inputConsumer from '@ohos.multimodalInput.inputConsumer';
 import { KeyCode } from '@ohos.multimodalInput.keyCode';
 import { KeyEvent as InputKeyEvent } from '@ohos.multimodalInput.keyEvent';
-import { GalleryPage, GalleryPreview } from '../model/GalleryModels';
+import { GalleryPage, GalleryPreview, GallerySite } from '../model/GalleryModels';
 import { ReaderPageTranslation } from '../model/ReaderTranslationModels';
 import {
-  applyAppColorMode,
-  applyReaderWindowState,
-  applyReaderBrightnessFromSettings,
-  getMainWindow,
-  getReaderWindow,
-  isEmbeddedReaderActive,
-  rememberMainWindow,
-  rememberReaderWindow,
-  readerOrientationFromImageMatch,
-  readerOrientationFromSetting,
-  readerScreenRotationSetting,
-  setEmbeddedReaderActive,
-  setReaderAutoPlaybackActive,
-  setReaderTransientStatusBarVisible,
+  applyAppColorMode, applyReaderWindowState, applyReaderBrightnessFromSettings,
+  getMainWindow, getReaderWindow, isEmbeddedReaderActive, rememberMainWindow, rememberReaderWindow,
+  readerOrientationFromImageMatch, readerOrientationFromSetting, readerScreenRotationSetting,
+  setEmbeddedReaderActive, setReaderAutoPlaybackActive, setReaderTransientStatusBarVisible,
 } from '../services/EhWindowImmersive';
 import { READER_TRANSLATION_BUTTON_VISIBLE_KEY, ehSettingsStore } from '../services/EhSettingsStore';
 import {
@@ -183,6 +177,14 @@ export struct ReaderScene {
   @State showInfo: boolean = false;
   @State preferOriginal: boolean = false;
   @State menuVisible: boolean = false;
+  @Prop markTitle: string = '';
+  @Prop markToken: string = '';
+  @Prop markSite: GallerySite = GallerySite.E;
+  @Prop markPreviewSize: number = 0;
+  @State pageBookmarked: boolean = false;
+  @State pageFavorited: boolean = false;
+  @State pageMarkPanel: boolean = false;
+  @State markStartFavorites: boolean = false;
   @State imageActionsVisible: boolean = false;
   @State imageActionPageIndex: number = 0;
   @State sliderVisible: boolean = false;
@@ -1074,12 +1076,26 @@ export struct ReaderScene {
     return this.readerPageIndexesSource;
   }
 
+  @StorageProp(MEMORY_PRESSURE_KEY) @Watch('onMemoryPressure') memoryPressure: number = 0;
+  private motionRate: ExpectedFrameRateRange = readerMotionRate();
+
+  private onMemoryPressure(): void {
+    if (this.memoryPressure > 0) {
+      this.imageProcessingPrefetchScope.clear();
+    } else if (this.readerWindowActive) {
+      this.scheduleImageProcessingPrefetch();
+    }
+  }
+
   private readerRenderScreenCacheCount(): number {
+    if (this.memoryPressure >= 2) {
+      return 1;
+    }
     return READER_OFFSCREEN_RENDER_SCREEN_COUNT;
   }
 
   private readerContinuousCacheCount(): number {
-    return this.readerRenderScreenCacheCount() + 2;
+    return this.memoryPressure >= 2 ? 1 : this.readerRenderScreenCacheCount() + 2;
   }
 
   private shouldRenderPageGroup(index: number): boolean {
@@ -1185,7 +1201,7 @@ export struct ReaderScene {
   }
 
   private applyImageProcessingPrefetch(): void {
-    if (!this.readerWindowActive || (!this.imageSuperResolutionEnabled && !this.sdrToHdrEnabled &&
+    if (this.memoryPressure > 0 || !this.readerWindowActive || (!this.imageSuperResolutionEnabled && !this.sdrToHdrEnabled &&
       !this.imageAdjustmentSettings.requiresOfflineProcessing())) {
       this.imageProcessingPrefetchScope.clear();
       return;
@@ -1345,7 +1361,7 @@ export struct ReaderScene {
       } else if (command === 'zoom_out') {
         this.pairedImageModel.zoomBy(0.8);
       } else if (command === 'double_zoom') {
-        this.getUIContext().animateTo({ duration: 240, curve: Curve.EaseOut }, () => {
+        this.getUIContext().animateTo({ duration: 240, curve: Curve.EaseOut, expectedFrameRateRange: this.motionRate }, () => {
           this.pairedImageModel.toggleDoubleTap(
             centerX >= 0 ? centerX : this.pairedImageModel.componentWidth / 2,
             centerY >= 0 ? centerY : this.pairedImageModel.componentHeight / 2
@@ -2189,12 +2205,52 @@ export struct ReaderScene {
       return;
     }
     this.imageActionPageIndex = index;
+    this.pageMarkPanel = false;
+    this.refreshPageMarks(index);
     this.hideSliderAndStopPlayback();
     this.menuVisible = false;
     this.imageActionsVisible = true;
   }
 
+  private refreshPageMarks(index: number): void {
+    const context = this.getUIContext().getHostContext();
+    if (!context) return;
+    const gid = this.galleryId;
+    this.pageBookmarked = pageMarks.get(gid, index)?.bookmark ?? false;
+    this.pageFavorited = pageMarks.get(gid, index)?.favorite ?? false;
+    pageMarks.load(context).then(() => {
+      if (this.galleryId !== gid || this.imageActionPageIndex !== index) return;
+      this.pageBookmarked = pageMarks.get(gid, index)?.bookmark ?? false;
+      this.pageFavorited = pageMarks.get(gid, index)?.favorite ?? false;
+    }).catch(() => {});
+  }
+
+  private togglePageMark(favorite: boolean): void {
+    const context = this.getUIContext().getHostContext();
+    const index = this.imageActionPageIndex;
+    if (!context || this.galleryId <= 0 || index < 0 || index >= this.totalPages) return;
+    const page = this.pageForIndex(index);
+    const saved = pageMarks.get(this.galleryId, index);
+    if (saved?.note && (favorite ? saved.favorite && !saved.bookmark : saved.bookmark && !saved.favorite)) {
+      this.markStartFavorites = favorite;
+      this.pageMarkPanel = true;
+      return;
+    }
+    const mark: PageMark = {
+      gid: this.galleryId, token: this.markToken, title: this.markTitle, site: this.markSite,
+      pages: this.totalPages, index: index, pageUrl: page.pageUrl, previewSize: this.markPreviewSize,
+      bookmark: false, favorite: false, note: '', updated: 0
+    };
+    this.hideImageActions();
+    pageMarks.update(context, mark, favorite, this.localImagePathForPage(page)).then(() => {
+      const current = pageMarks.get(mark.gid, index);
+      this.showToast(uiText(favorite ? (current?.favorite ? 'Page favorited' : 'Page unfavorited') :
+        (current?.bookmark ? 'Page bookmarked' : 'Page bookmark removed')));
+    }).catch(() => { this.showToast(uiText('Save failed')); });
+  }
+
   private hideImageActions(): void {
+    this.pageMarkPanel = false;
     this.imageActionsVisible = false;
   }
 
@@ -2483,7 +2539,7 @@ export struct ReaderScene {
 
   private snapComicTranslationButtonToEdge(): void {
     const onLeft = this.comicTranslationButtonX + READER_TRANSLATION_BUTTON_SIZE / 2 <= this.readerLayoutWidth / 2;
-    this.getUIContext().animateTo({ duration: 160, curve: Curve.EaseOut }, () => {
+    this.getUIContext().animateTo({ duration: 160, curve: Curve.EaseOut, expectedFrameRateRange: this.motionRate }, () => {
       this.comicTranslationButtonX = onLeft ? READER_TRANSLATION_BUTTON_EDGE :
         this.readerLayoutWidth - READER_TRANSLATION_BUTTON_SIZE - READER_TRANSLATION_BUTTON_EDGE;
       this.comicTranslationButtonY = this.clampComicTranslationButtonY(this.comicTranslationButtonY);
@@ -2861,7 +2917,7 @@ export struct ReaderScene {
 
   private onContinuousHorizontalDragEnd(velocityX: number, maxOffsetX: number): void {
     const inertiaX = Math.abs(velocityX) > 20 ? Math.max(-180, Math.min(180, velocityX * 0.12)) : 0;
-    this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseOut }, () => {
+    this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseOut, expectedFrameRateRange: this.motionRate }, () => {
       this.continuousOffsetX = this.clampContinuousOffsetX(this.continuousOffsetX + inertiaX, maxOffsetX);
     });
     this.continuousDragStartOffsetX = this.continuousOffsetX;
@@ -3217,7 +3273,7 @@ export struct ReaderScene {
   }
 
   private settlePairedPan(cancelled: boolean): void {
-    this.getUIContext().animateTo({ duration: READER_PAN_SETTLE_DURATION, curve: Curve.EaseOut }, () => {
+    this.getUIContext().animateTo({ duration: READER_PAN_SETTLE_DURATION, curve: Curve.EaseOut, expectedFrameRateRange: this.motionRate }, () => {
       this.pairedImageModel.panEnd(cancelled);
     });
   }
@@ -3395,6 +3451,11 @@ export struct ReaderScene {
             this.ReaderPageGroup(item.index, item.key)
           }, (item: ReaderPageGroupItem) => item.key)
         }
+        .id('ehReaderSwiper')
+        .onAppear(() => {
+          this.motionRate = readerMotionRate();
+          configureReaderSwiper(this.getUIContext(), this.motionRate);
+        })
         .index(this.visualIndexForPageIndex(this.currentIndex))
         .cachedCount(this.readerRenderScreenCacheCount())
         .indicator(false)
@@ -3499,8 +3560,22 @@ export struct ReaderScene {
         })
           .zIndex(5)
       }
-      if (this.imageActionsVisible) {
+      if (this.imageActionsVisible && this.pageMarkPanel) {
+        PageMarkPanel({
+          startFavorites: this.markStartFavorites,
+          gid: this.galleryId,
+          onClose: () => { this.hideImageActions(); },
+          onOpen: (mark: PageMark) => {
+            this.hideImageActions();
+            this.onJump(mark.index);
+          }
+        }).zIndex(7)
+      } else if (this.imageActionsVisible) {
         ReaderImageActionsOverlay({
+          bookmarked: this.pageBookmarked,
+          favorited: this.pageFavorited,
+          onMark: (favorite: boolean) => { this.togglePageMark(favorite); },
+          onMarks: () => { this.markStartFavorites = false; this.pageMarkPanel = true; },
           onDismiss: () => {
             this.hideImageActions();
           },
@@ -3829,6 +3904,10 @@ export struct ReaderScene {
         layoutChanged = true;
       }
       if (layoutChanged) {
+        this.motionRate = readerMotionRate();
+        if (!this.isContinuousVerticalMode()) {
+          configureReaderSwiper(this.getUIContext(), this.motionRate);
+        }
         this.resetPairedViewport();
         this.normalizeCurrentPageGroup();
         this.syncReaderPageIndexSource();
