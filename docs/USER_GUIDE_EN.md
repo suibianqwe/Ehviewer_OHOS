@@ -2,7 +2,7 @@
 
 English · [简体中文](USER_GUIDE.md)
 
-This guide applies to EhViewer HarmonyOS `0.7.7`. Button positions may vary with the device, system version, window size, and permissions, but the entry points and behavior are the same. Portrait screenshots show the phone layout; landscape screenshots use the unfolded foldable to demonstrate the tablet layout. Every reader screenshot in this guide was reached through `Subscriptions → Gallery details → Read`.
+This guide applies to EhViewer HarmonyOS `0.7.8`. Button positions may vary with the device, system version, window size, and permissions, but the entry points and behavior are the same. Portrait screenshots show the phone layout; landscape screenshots use the unfolded foldable to demonstrate the tablet layout. Every reader screenshot in this guide was reached through `Subscriptions → Gallery details → Read`.
 
 > Tip: the app follows the system proxy and language by default. On a working network, advanced options such as custom hosts, SNI fronting, and DoH are normally unnecessary.
 
@@ -82,6 +82,8 @@ This refreshes account-specific image loading, size, region, and filtering optio
 
 ## 3. Main interface
 
+Long-press the EhViewer icon on the home screen and choose Search, Downloads, Favorites, or History.
+
 The main interface contains the title bar, gallery list, floating action button, and side drawer.
 
 <p align="center">
@@ -156,6 +158,8 @@ Enable `Settings → EH → Split view` on tablets, unfolded foldables, and PCs.
 
 ## 5. Searching galleries
 
+In split-screen or multi-window mode, drag one image from Gallery onto a gallery list. Review the image search options and tap Search to upload the image.
+
 Use the search button in the title bar. Search supports keywords, uploader, tags, subscriptions, and advanced filters.
 
 ### 5.1 Keywords and multiple tags
@@ -228,6 +232,10 @@ Closing gallery details or the reader restores the previous list position, split
 </p>
 
 ## 7. Reader
+
+Long-press an image and choose Bookmark page or Favorite page. In a spread, the pressed page is marked. You can keep both marks on one page. Open Marked pages and tap a thumbnail or title to jump to that page. Tap the pencil to edit the note shared by both marks.
+
+Page turns and snap-back animations request a refresh rate supported by the display. The system determines the actual rate. Memory warnings temporarily reduce pre-rendering and release unused caches.
 
 The embedded reader overlays the current page while the list stays mounted; the independent reader uses a separate full-screen window. Tap the center to show or hide controls. Use the side regions to turn pages, double-tap for quick zoom, pinch for continuous zoom, and long-press the image for image actions. Exiting restores the list position and split-view state.
 
@@ -303,6 +311,8 @@ For OCR placement problems, enable OCR debug recording, reproduce once, export t
 
 ## 9. Downloads and local reading
 
+You can also drag a single ZIP file from Files onto Downloads. Use an archive with download metadata or a single gallery of images with a recognizable gallery ID in the filename. Existing downloads are skipped and the original ZIP is kept.
+
 Use Download in gallery details or a card's long-press menu.
 
 ### 9.1 Download settings
@@ -350,6 +360,8 @@ The list shows a single entry during updating. Its progress, pause, and retry co
 If an old download has no verifiable image identities and the old gallery is no longer accessible online, unmatched images must be downloaded again. Delete opens a confirmation dialog with local and cloud scope choices.
 
 ## 10. Favorites, history, tags, and comment blocklist
+
+Open the Favorites drawer at the top right and choose Page favorites or Page bookmarks to browse marks across galleries. Tap the heart or bookmark on a row to remove that mark. Page marks, thumbnails, and notes stay on the device and do not sync over WebDAV.
 
 - Favorites supports cloud and local collections. Long-press a favorite for quick actions.
 - Opening details writes history; reading progress and online manga translation results are stored there. Configure the maximum under `Settings → EH`.
@@ -455,6 +467,8 @@ After upgrading to 0.7.3, history shards are rechecked to merge previously misse
 If only ZIP files are available, place supported unencrypted archives in the public Download root and run the same recovery action. Later downloads reorganize changed gallery and image names without downloading existing pages again.
 
 ## 15. Updates, logs, and troubleshooting
+
+If loading fails, check the message for sign-in, access, or image quota issues. If the site reports a temporary ban, wait for the indicated time before retrying. An empty response means the body was blank. This alone cannot establish a ban.
 
 ### 15.1 Updating
 

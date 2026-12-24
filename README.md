@@ -12,8 +12,8 @@
 
 请在 [GitHub Releases](https://github.com/suibianqwe/Ehviewer_OHOS/releases) 下载最新的未签名 HAP，可使用 [小白调试助手](https://github.com/likuai2010/auto-installer) 安装。
 
-- 当前版本 `0.7.7`
-- 安装包 [`EhViewer_OHOS_0.7.7.hap`](https://github.com/suibianqwe/Ehviewer_OHOS/releases/download/v0.7.7/EhViewer_OHOS_0.7.7.hap)
+- 当前版本 `0.7.8`
+- 安装包 [`EhViewer_OHOS_0.7.8.hap`](https://github.com/suibianqwe/Ehviewer_OHOS/releases/download/v0.7.8/EhViewer_OHOS_0.7.8.hap)
 - 目标 API：`26.0.0`
 - 兼容 API：`6.0.0(20)`
 
@@ -42,6 +42,15 @@ API 20 起可安装；低于 API 23 的设备会自动跳过不兼容的 SNI 域
 - 迁移：支持 JSON/安卓数据库导入、原 EhViewer 下载目录恢复，以及阅读进度、应用设置、登录 Cookie、收藏、书签、图片文件和评论黑名单的 Wi-Fi 直连多选传输；本机 `igneous` 不会导出或被传入值覆盖。
 - 个性化：支持简体中文、繁体中文、明暗主题、多种主题色、标签翻译、过滤规则、评论黑名单和隐私保护。
 - 网络：支持系统/HTTP/SOCKS5 代理、DoH、内置 Hosts、SNI 域名前置、直连检测和网络诊断。
+
+## 0.7.8 更新
+
+- 阅读器长按图片可添加单页书签或收藏本页。在「本书标记」或收藏夹中查看缩略图、编辑备注、跳转到对应页面。标记保存在本机。
+- 长按桌面应用图标，可直接进入搜索、下载、收藏和历史。
+- 支持拖入图片打开以图搜图，确认后再上传。下载页支持拖入 ZIP 恢复画廊，自动跳过已有下载。
+- 收到系统内存告警时，回收闲置图片缓存并减少阅读器预渲染，一段时间后恢复正常调度。
+- 阅读器翻页和回弹动画适配屏幕支持的刷新率，静止阅读时由系统调节。
+- 画廊列表、详情、评论和阅读器等页面细化加载失败提示，区分空响应、登录或权限问题、请求过于频繁、图片额度耗尽等情况。站点返回临时封禁时长时显示预计剩余时间。
 
 ## 0.7.7 更新
 

@@ -12,8 +12,8 @@ EhViewer HarmonyOS is a HarmonyOS port of [Ehviewer_CN_SXJ](https://github.com/x
 
 Download the latest unsigned HAP from [GitHub Releases](https://github.com/suibianqwe/Ehviewer_OHOS/releases). It can be installed with tools such as [Auto Installer](https://github.com/likuai2010/auto-installer).
 
-- Current version `0.7.7`
-- Package [`EhViewer_OHOS_0.7.7.hap`](https://github.com/suibianqwe/Ehviewer_OHOS/releases/download/v0.7.7/EhViewer_OHOS_0.7.7.hap)
+- Current version `0.7.8`
+- Package [`EhViewer_OHOS_0.7.8.hap`](https://github.com/suibianqwe/Ehviewer_OHOS/releases/download/v0.7.8/EhViewer_OHOS_0.7.8.hap)
 - Target API: `26.0.0`
 - Compatible API: `6.0.0(20)`
 
@@ -37,6 +37,15 @@ See the [complete English user guide](docs/USER_GUIDE_EN.md) for first launch, l
 - Wide screens: resizable split panes with independent routes and focus-aware Back behavior.
 - Migration: JSON/Android database import, legacy EhViewer download recovery, and selectable Wi-Fi Direct transfer of reading progress, app settings, login cookies, bookmarks, favorites, blocklists, download metadata, and images. Local `igneous` is never exported or overwritten by incoming data.
 - Personalization and network: multiple languages/themes, translated tags, filters, privacy controls, HTTP/SOCKS5 proxy, DoH, hosts, SNI fronting, direct-connect detection, and diagnostics.
+
+## 0.7.8 updates
+
+- Long-press a reader image to bookmark or favorite the page. View thumbnails, edit notes, and jump to saved pages from Marked pages or the Favorites drawer. Marks stay on this device.
+- Long-press the app icon to open Search, Downloads, Favorites, or History.
+- Drop an image onto a gallery list to review it before uploading for image search. Drop a ZIP file onto Downloads to restore galleries. Existing downloads are skipped.
+- Memory warnings temporarily reduce reader pre-rendering and release unused image caches.
+- Page turns and snap-back animations adapt to supported display refresh rates. The system manages the refresh rate while pages are still.
+- Gallery lists, details, comments, and the reader now distinguish empty responses, sign-in and permission issues, rate limits, and image quota errors. Temporary IP bans show the remaining time when the site provides it.
 
 ## 0.7.7 updates
 
