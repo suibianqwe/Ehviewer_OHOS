@@ -220,3 +220,15 @@ test('blurred field style supports both themes and falls back to a visible fill 
     }
   }
 });
+
+test('detail comment preview key tracks votes and GalleryCommentRow avoids unsupported @Prop writes on reuse', () => {
+  const detailComments = read('components/detail/DetailComments.ets');
+  assert.match(detailComments, /comment:\s*comment,/);
+  assert.match(detailComments, /comment\.score\.toString\(\)/);
+  assert.match(detailComments, /comment\.voteUpEd/);
+  const rowSection = component.slice(component.indexOf('export struct GalleryCommentRow'));
+  const reuseStart = rowSection.indexOf('aboutToReuse(');
+  const reuseEnd = rowSection.indexOf('\n  }', reuseStart);
+  const reuseBody = rowSection.slice(reuseStart, reuseEnd);
+  assert.doesNotMatch(reuseBody, /this\.(?:comment|translateComment|translationPriority)\s*=/);
+});

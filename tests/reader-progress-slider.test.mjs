@@ -143,4 +143,29 @@ test('volume key repeater intercepts repeats and matches Android continuous pagi
   assert.deepEqual(steps, [[16, true], [16, false], [16, false]]);
   repeater.handleEvent(16, 2, true, (k, smooth) => steps.push([k, smooth]), 2500);
   assert.equal(intervals[intervals.length - 1].cleared, true);
+
+  // CANCEL stops active timers, interleaved key press switches cleanly, and API 20 works without release.
+  steps.length = 0;
+  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 3000);
+  const cancelTimer = timeouts[timeouts.length - 1];
+  repeater.handleEvent(17, 0, true, (k, smooth) => steps.push([k, smooth]), 3100);
+  assert.equal(cancelTimer.cleared, true);
+
+  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 4000);
+  const firstTimer = timeouts[timeouts.length - 1];
+  repeater.handleEvent(16, 1, true, (k, smooth) => steps.push([k, smooth]), 4100);
+  assert.equal(firstTimer.cleared, true);
+  assert.deepEqual(steps.slice(-2), [[17, true], [16, true]]);
+  repeater.stop();
+
+  steps.length = 0;
+  repeater.handleEvent(17, 1, false, (k, smooth) => steps.push([k, smooth]), 5000);
+  repeater.handleEvent(17, 1, false, (k, smooth) => steps.push([k, smooth]), 5500);
+  repeater.handleEvent(17, 1, false, (k, smooth) => steps.push([k, smooth]), 5550);
+  repeater.handleEvent(17, 1, false, (k, smooth) => steps.push([k, smooth]), 6500);
+  assert.deepEqual(steps, [[17, true], [17, false], [17, false], [17, true]]);
+
+  assert.match(source, /!this\.readerControlOverlayVisible\(\)/);
+  assert.match(source, /this\.readerWindowFocused/);
+  assert.match(source, /win\.on\('windowEvent'/);
 });

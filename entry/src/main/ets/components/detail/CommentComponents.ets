@@ -348,15 +348,33 @@ export struct GalleryCommentRow {
   onBlockUser: () => void = () => {};
 
   aboutToReuse(params: Record<string, Object>): void {
-    const nextComment = params.comment as GalleryComment | undefined;
-    this.comment = nextComment !== undefined ? nextComment : EMPTY_GALLERY_COMMENT;
-    this.translateComment = (params.translateComment as boolean | undefined) ?? false;
-    this.translationPriority = (params.translationPriority as number | undefined) ?? 2;
+    if (params === undefined) {
+      return;
+    }
+    if (typeof params.maxLines === 'number') {
+      this.maxLines = params.maxLines;
+    }
+    if (typeof params.compact === 'boolean') {
+      this.compact = params.compact;
+    }
+    if (typeof params.openGalleryLinksInApp === 'boolean') {
+      this.openGalleryLinksInApp = params.openGalleryLinksInApp;
+    }
+    if (typeof params.selectableText === 'boolean') {
+      this.selectableText = params.selectableText;
+    }
+    if (typeof params.rowClickable === 'boolean') {
+      this.rowClickable = params.rowClickable;
+    }
   }
 
   private activeComment(): GalleryComment {
     const current: GalleryComment | undefined = this.comment;
     return current !== undefined ? current : EMPTY_GALLERY_COMMENT;
+  }
+
+  private commentVoteState(): string {
+    return this.activeComment().voteState ?? '';
   }
 
   private canVoteUp(): boolean {
@@ -462,8 +480,8 @@ export struct GalleryCommentRow {
         onTapText: this.onTapRow
       })
 
-      if (this.activeComment().voteState !== undefined && this.activeComment().voteState!.length > 0) {
-        Text(this.activeComment().voteState)
+      if (this.commentVoteState().length > 0) {
+        Text(this.commentVoteState())
           .fontSize(11)
           .fontColor(themeSecondaryText())
           .margin({ top: 8 })

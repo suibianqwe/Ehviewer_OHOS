@@ -46,6 +46,20 @@ test('small zoom allows unclamped vertical and horizontal drag past edges for de
   assert.equal(model.currentOffsetY, -30);
 });
 
+test('wide landscape images zoomed horizontally still lock vertical offset while panning horizontally', () => {
+  const model = new PreviewModel();
+  model.setComponentSize(1000, 600);
+  model.setImageSize(1000, 400);
+  model.setScale(1.2);
+  model.panStart();
+  model.panUpdate(160, -90);
+  assert.equal(model.currentOffsetX, 160);
+  assert.equal(model.currentOffsetY, 0);
+  model.panEnd(false);
+  assert.equal(model.currentOffsetX, 100);
+  assert.equal(model.currentOffsetY, 0);
+});
+
 test('slow drags keep a valid zoomed position and count only edge overshoot for turning', () => {
   const model = viewport(2);
   model.panStart();

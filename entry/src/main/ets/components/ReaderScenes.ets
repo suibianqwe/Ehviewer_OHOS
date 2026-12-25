@@ -313,6 +313,7 @@ export struct ReaderScene {
   @State menuUltraDarkMode: boolean = false;
   @State menuUltraDarkBrightness: string = '50%';
   private readerWindowActive: boolean = false;
+  private readerWindowFocused: boolean = true;
   private hostReaderWindow: window.Window | undefined = undefined;
   private readerWindowSettingsRevision: number = 0;
   private readerWindowSettingsTimer: number = -1;
@@ -350,6 +351,10 @@ export struct ReaderScene {
   };
   private volumeDownCallback: (event: InputKeyEvent) => void = (event: InputKeyEvent) => {
     this.handleVolumePageKey(event);
+  };
+  private readerWindowEventCallback: (event: window.WindowEventType) => void = (event: window.WindowEventType) => {
+    this.readerWindowFocused = event === window.WindowEventType.WINDOW_ACTIVE || event === window.WindowEventType.WINDOW_SHOWN;
+    if (!this.readerWindowFocused) this.volumeKeyRepeater.stop();
   };
 
   aboutToAppear(): void {
@@ -572,18 +577,14 @@ export struct ReaderScene {
     }
     this.readerAvoidAreaReady = true;
     this.refreshReaderSafeInsets();
-    try {
-      win.on('avoidAreaChange', this.readerAvoidAreaCallback);
-    } catch (_error) {
-    }
+    try { win.on('avoidAreaChange', this.readerAvoidAreaCallback); } catch (_error) {}
+    try { win.on('windowEvent', this.readerWindowEventCallback); } catch (_error) {}
   }
 
   private unregisterReaderAvoidAreaListener(): void {
     if (this.readerAvoidAreaWindow !== undefined) {
-      try {
-        this.readerAvoidAreaWindow.off('avoidAreaChange', this.readerAvoidAreaCallback);
-      } catch (_error) {
-      }
+      try { this.readerAvoidAreaWindow.off('avoidAreaChange', this.readerAvoidAreaCallback); } catch (_error) {}
+      try { this.readerAvoidAreaWindow.off('windowEvent', this.readerWindowEventCallback); } catch (_error) {}
     }
     this.readerAvoidAreaWindow = undefined;
     this.readerSystemAvoidArea = undefined;
@@ -1413,6 +1414,7 @@ export struct ReaderScene {
   }
 
   private showSlider(): void {
+    this.volumeKeyRepeater.stop();
     this.imageActionsVisible = false;
     this.sliderLiveIndex = this.clampReaderPageIndex(this.currentIndex);
     this.sliderDragging = false;
@@ -1434,6 +1436,7 @@ export struct ReaderScene {
   }
 
   private showMenu(): void {
+    this.volumeKeyRepeater.stop();
     this.imageActionsVisible = false;
     this.menuScreenRotation = readerScreenRotationSetting();
     this.menuReadingDirection = normalizeReadingDirectionOption(ehSettingsStore.getValue('reading_direction', 'Right to left'));
@@ -1967,8 +1970,13 @@ export struct ReaderScene {
     }
   }
 
+  private canHandleVolumePageKey(): boolean {
+    return this.readerWindowActive && this.readerWindowFocused &&
+      !this.readerControlOverlayVisible() && ehSettingsStore.getValue('volume_page', 'Off') === 'On';
+  }
+
   private handleVolumePageKey(event: InputKeyEvent): void {
-    if (!this.readerWindowActive || ehSettingsStore.getValue('volume_page', 'Off') !== 'On') {
+    if (!this.canHandleVolumePageKey()) {
       this.volumeKeyRepeater.stop();
       return;
     }
@@ -1976,7 +1984,7 @@ export struct ReaderScene {
       this.volumeUpConfig.action : this.volumeDownConfig.action) === 2;
     this.volumeKeyRepeater.handleEvent(event.key.code, event.action, supportsRelease,
       (keyCode: number, smooth: boolean) => {
-        if (!this.readerWindowActive || ehSettingsStore.getValue('volume_page', 'Off') !== 'On') {
+        if (!this.canHandleVolumePageKey()) {
           this.volumeKeyRepeater.stop();
           return;
         }
@@ -2200,6 +2208,7 @@ export struct ReaderScene {
   }
 
   private showImageActions(index: number = this.currentIndex): void {
+    this.volumeKeyRepeater.stop();
     if (readerDisplayImageUrl(this.pageForIndex(index), this.preferOriginal).length === 0) {
       return;
     }
@@ -3875,6 +3884,7 @@ export struct ReaderScene {
     .focusable(true)
     .defaultFocus(true)
     .focusOnTouch(true)
+    .onBlur(() => { this.volumeKeyRepeater.stop(); })
     .onKeyEvent((event: KeyEvent): boolean => {
       return this.handleReaderKeyEvent(event);
     })
