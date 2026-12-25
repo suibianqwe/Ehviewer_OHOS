@@ -222,6 +222,7 @@ struct ReaderAutoTransferButton {
 struct ReaderSliderTrack {
   @Prop sliderLiveIndex: number = 0;
   @Prop totalPages: number = 0;
+  @Prop reversed: boolean = false;
   onSliderChange: (value: number, mode: SliderChangeMode) => void = (_value: number, _mode: SliderChangeMode) => {};
   onTrackWidthChange: (width: number) => void = (_width: number) => {};
 
@@ -231,7 +232,8 @@ struct ReaderSliderTrack {
         value: this.sliderLiveIndex,
         min: 0,
         max: Math.max(0, this.totalPages - 1),
-        step: 1
+        step: 1,
+        reverse: this.reversed
       })
         .width('100%')
         .height(36)
@@ -256,6 +258,7 @@ struct ReaderSliderBar {
   @Prop progressText: string = '';
   @Prop sliderLiveIndex: number = 0;
   @Prop totalPages: number = 0;
+  @Prop reversed: boolean = false;
   @Prop autoTransferPlaying: boolean = false;
   @Prop autoTransferEnabled: boolean = false;
   onSliderChange: (value: number, mode: SliderChangeMode) => void = (_value: number, _mode: SliderChangeMode) => {};
@@ -269,6 +272,7 @@ struct ReaderSliderBar {
       ReaderSliderTrack({
         sliderLiveIndex: this.sliderLiveIndex,
         totalPages: this.totalPages,
+        reversed: this.reversed,
         onSliderChange: this.onSliderChange,
         onTrackWidthChange: this.onTrackWidthChange
       })
@@ -294,6 +298,7 @@ export struct ReaderSliderPanel {
   @Prop sliderTrackWidth: number = 1;
   @Prop sliderLiveIndex: number = 0;
   @Prop totalPages: number = 0;
+  @Prop reversed: boolean = false;
   @Prop bottomInset: number = 0;
   @Prop autoTransferPlaying: boolean = false;
   @Prop autoTransferEnabled: boolean = false;
@@ -355,6 +360,7 @@ export struct ReaderSliderPanel {
           progressText: this.progressText,
           sliderLiveIndex: this.sliderLiveIndex,
           totalPages: this.totalPages,
+          reversed: this.reversed,
           autoTransferPlaying: this.autoTransferPlaying,
           autoTransferEnabled: this.autoTransferEnabled,
           onSliderChange: this.onSliderChange,

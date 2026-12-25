@@ -16,6 +16,98 @@ export const READER_PAGE_GROUP_REFRESH_DELAY: number = 220;
 export const READER_TRANSLATION_BUTTON_SIZE: number = 52;
 export const READER_TRANSLATION_BUTTON_EDGE: number = 8;
 export const READER_AXIS_PAGE_INTERVAL: number = 140;
+export const READER_VOLUME_REPEAT_DELAY: number = 400;
+export const READER_VOLUME_REPEAT_INTERVAL: number = 50;
+
+export function readerSliderBubbleX(trackWidth: number, liveIndex: number, totalPages: number,
+  reversed: boolean): number {
+  const total = totalPages <= 0 ? 1 : totalPages;
+  // ArkUI Slider default blockSize=16vp, so thumb travels [8, trackWidth-8].
+  const blockRadius = 8;
+  const usableWidth = Math.max(1, trackWidth - 2 * blockRadius);
+  if (total <= 1) {
+    return reversed ? Math.max(blockRadius, trackWidth - blockRadius) : blockRadius;
+  }
+  const ratio = Math.max(0, Math.min(1, liveIndex / (total - 1)));
+  const progress = reversed ? 1 - ratio : ratio;
+  return blockRadius + Math.max(0, Math.min(usableWidth, usableWidth * progress));
+}
+
+export function volumeKeyActionSubscription(supportsRelease: boolean): number {
+  return supportsRelease ? 2 : 1;
+}
+
+export class ReaderVolumeKeyRepeater {
+  private heldKey: number = -1;
+  private lastStepAt: number = 0;
+  private delayTimer: number = -1;
+  private repeatTimer: number = -1;
+
+  handleEvent(code: number, action: number, supportsRelease: boolean,
+    onStep: (keyCode: number, smooth: boolean) => void, now: number = Date.now()): void {
+    if (action !== 1) {
+      if (action === 0 || code === this.heldKey) {
+        this.stop();
+      }
+      return;
+    }
+    const isRepeat = supportsRelease ?
+      this.heldKey === code :
+      this.heldKey === code && now - this.lastStepAt < READER_VOLUME_REPEAT_DELAY * 2;
+    if (!isRepeat) {
+      this.stop();
+      this.heldKey = code;
+      this.lastStepAt = now;
+      onStep(code, true);
+      if (supportsRelease) {
+        this.scheduleFallbackRepeat(code, onStep);
+      }
+      return;
+    }
+    this.clearTimers();
+    if (now - this.lastStepAt < READER_VOLUME_REPEAT_INTERVAL) {
+      return;
+    }
+    this.lastStepAt = now;
+    onStep(code, false);
+  }
+
+  stop(): void {
+    this.clearTimers();
+    this.heldKey = -1;
+  }
+
+  private clearTimers(): void {
+    if (this.delayTimer !== -1) {
+      clearTimeout(this.delayTimer);
+      this.delayTimer = -1;
+    }
+    if (this.repeatTimer !== -1) {
+      clearInterval(this.repeatTimer);
+      this.repeatTimer = -1;
+    }
+  }
+
+  private scheduleFallbackRepeat(code: number, onStep: (keyCode: number, smooth: boolean) => void): void {
+    this.clearTimers();
+    this.delayTimer = setTimeout(() => {
+      this.delayTimer = -1;
+      if (this.heldKey !== code) {
+        return;
+      }
+      this.lastStepAt = Date.now();
+      onStep(code, false);
+      this.repeatTimer = setInterval(() => {
+        if (this.heldKey !== code) {
+          this.stop();
+          return;
+        }
+        this.lastStepAt = Date.now();
+        onStep(code, false);
+      }, READER_VOLUME_REPEAT_INTERVAL) as number;
+    }, READER_VOLUME_REPEAT_DELAY) as number;
+  }
+}
 
 export function mediaAssetTitle(fileName: string): string {
   const dotIndex = fileName.lastIndexOf('.');

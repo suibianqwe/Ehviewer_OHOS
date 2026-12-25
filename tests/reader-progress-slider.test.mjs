@@ -69,3 +69,78 @@ test('continuous reading follows moving directly and ordinary page changes retai
   state.jumpTo(31);
   assert.deepEqual(state.events.slice(-2), [['scroll', 31, true], ['load', 31]]);
 });
+
+test('progress slider direction and drag bubble align with right-to-left reading mode', () => {
+  const support = readFileSync(new URL('../entry/src/main/ets/components/ReaderSceneSupport.ets', import.meta.url), 'utf8')
+    .replaceAll('\r\n', '\n');
+  const overlays = readFileSync(new URL('../entry/src/main/ets/components/reader/overlays/ReaderOverlays.ets', import.meta.url), 'utf8')
+    .replaceAll('\r\n', '\n');
+  const fnStart = support.indexOf('export function readerSliderBubbleX(');
+  const fnEnd = support.indexOf('\n}', fnStart);
+  assert.ok(fnStart >= 0 && fnEnd > fnStart);
+  const bubbleFn = Function(support.slice(fnStart, fnEnd + 2)
+    .replace('export ', '')
+    .replace(/: (?:number|boolean)\b/g, '') + '\nreturn readerSliderBubbleX;')();
+
+  assert.equal(bubbleFn(216, 0, 100, false), 8);
+  assert.equal(bubbleFn(216, 99, 100, false), 208);
+  assert.equal(bubbleFn(216, 0, 100, true), 208);
+  assert.equal(bubbleFn(216, 99, 100, true), 8);
+  assert.equal(bubbleFn(216, 0, 1, true), 208);
+  assert.match(overlays, /reverse:\s*this\.reversed/);
+  assert.match(source, /reversed:\s*this\.swiperReversed/);
+});
+
+test('volume key repeater intercepts repeats and matches Android continuous paging cadence', () => {
+  const support = readFileSync(new URL('../entry/src/main/ets/components/ReaderSceneSupport.ets', import.meta.url), 'utf8')
+    .replaceAll('\r\n', '\n');
+  const start = support.indexOf('export const READER_VOLUME_REPEAT_DELAY');
+  const end = support.indexOf('\nexport function mediaAssetTitle', start);
+  assert.ok(start >= 0 && end > start);
+  const code = support.slice(start, end)
+    .replace(/\bexport |\bprivate /g, '')
+    .replace(/:\s*\([^)]*\)\s*=>\s*void/g, '')
+    .replace(/ as number/g, '')
+    .replace(/: (?:number|boolean|void)\b/g, '');
+  const timeouts = [];
+  const intervals = [];
+  let nextTimerId = 1;
+  const { ReaderVolumeKeyRepeater, READER_VOLUME_REPEAT_DELAY, READER_VOLUME_REPEAT_INTERVAL } = Function(
+    'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
+    code + '\nreturn { ReaderVolumeKeyRepeater, READER_VOLUME_REPEAT_DELAY, READER_VOLUME_REPEAT_INTERVAL };'
+  )(
+    (fn, ms) => { const id = nextTimerId++; timeouts.push({ id, fn, ms, cleared: false }); return id; },
+    id => { const item = timeouts.find(t => t.id === id); if (item) item.cleared = true; },
+    (fn, ms) => { const id = nextTimerId++; intervals.push({ id, fn, ms, cleared: false }); return id; },
+    id => { const item = intervals.find(t => t.id === id); if (item) item.cleared = true; }
+  );
+
+  assert.equal(READER_VOLUME_REPEAT_DELAY, 400);
+  assert.equal(READER_VOLUME_REPEAT_INTERVAL, 50);
+  assert.match(source, /isRepeat:\s*true/);
+
+  const repeater = new ReaderVolumeKeyRepeater();
+  const steps = [];
+  // Native OS repeat cancels fallback timer and turns pages without animation at >=50ms cadence.
+  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 1000);
+  assert.deepEqual(steps, [[17, true]]);
+  assert.equal(timeouts.length, 1);
+  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 1450);
+  assert.equal(timeouts[0].cleared, true);
+  assert.deepEqual(steps, [[17, true], [17, false]]);
+  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 1480);
+  assert.equal(steps.length, 2, 'jitter below 50ms is debounced');
+  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 1500);
+  assert.deepEqual(steps, [[17, true], [17, false], [17, false]]);
+  repeater.handleEvent(17, 2, true, (k, smooth) => steps.push([k, smooth]), 1520);
+
+  // Fallback timer drives continuous paging when OS does not emit native repeat events, and stops on key release.
+  steps.length = 0;
+  repeater.handleEvent(16, 1, true, (k, smooth) => steps.push([k, smooth]), 2000);
+  assert.deepEqual(steps, [[16, true]]);
+  timeouts[timeouts.length - 1].fn();
+  intervals[intervals.length - 1].fn();
+  assert.deepEqual(steps, [[16, true], [16, false], [16, false]]);
+  repeater.handleEvent(16, 2, true, (k, smooth) => steps.push([k, smooth]), 2500);
+  assert.equal(intervals[intervals.length - 1].cleared, true);
+});

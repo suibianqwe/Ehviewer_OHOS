@@ -5,7 +5,7 @@ import { readerMotionRate, configureReaderSwiper } from '../services/ReaderMotio
 import { window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { uniformTypeDescriptor as utd } from '@kit.ArkData';
-import { batteryInfo } from '@kit.BasicServicesKit';
+import { batteryInfo, deviceInfo } from '@kit.BasicServicesKit';
 import { fileUri, picker } from '@kit.CoreFileKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { image } from '@kit.ImageKit';
@@ -125,6 +125,9 @@ import {
   READER_TRANSLATION_BUTTON_SIZE,
   READER_TRANSLATION_BUTTON_EDGE,
   READER_AXIS_PAGE_INTERVAL,
+  readerSliderBubbleX,
+  ReaderVolumeKeyRepeater,
+  volumeKeyActionSubscription,
   mediaAssetTitle,
   ReaderPageState,
   ReaderPageImageSize,
@@ -328,16 +331,17 @@ export struct ReaderScene {
   private lastAxisPageAt: number = 0;
   private volumeUpConfig: inputConsumer.KeyPressedConfig = {
     key: KeyCode.KEYCODE_VOLUME_UP,
-    action: 1,
-    isRepeat: false
+    action: volumeKeyActionSubscription(deviceInfo.apiAvailable(21)),
+    isRepeat: true
   };
   private volumeDownConfig: inputConsumer.KeyPressedConfig = {
     key: KeyCode.KEYCODE_VOLUME_DOWN,
-    action: 1,
-    isRepeat: false
+    action: volumeKeyActionSubscription(deviceInfo.apiAvailable(21)),
+    isRepeat: true
   };
   private volumeUpRegistered: boolean = false;
   private volumeDownRegistered: boolean = false;
+  private volumeKeyRepeater: ReaderVolumeKeyRepeater = new ReaderVolumeKeyRepeater();
   private transientDisappearCleanupTimer: number = -1;
   private unregisterEmbeddedBackHandler: () => void = () => {};
   private readerBackHandlerInstalled: boolean = false;
@@ -1931,63 +1935,58 @@ export struct ReaderScene {
     }
   }
 
-  private registerVolumePageKeys(): void {
-    if (this.volumeUpRegistered && this.volumeDownRegistered) {
-      return;
-    }
+  private registerSingleVolumeKey(config: inputConsumer.KeyPressedConfig,
+    callback: (event: InputKeyEvent) => void): boolean {
     try {
-      if (!this.volumeUpRegistered) {
-        inputConsumer.on('keyPressed', this.volumeUpConfig, this.volumeUpCallback);
-        this.volumeUpRegistered = true;
-      }
+      inputConsumer.on('keyPressed', config, callback);
+      return true;
     } catch (error) {
-      this.volumeUpRegistered = false;
-    }
-    try {
-      if (!this.volumeDownRegistered) {
-        inputConsumer.on('keyPressed', this.volumeDownConfig, this.volumeDownCallback);
-        this.volumeDownRegistered = true;
-      }
-    } catch (error) {
-      this.volumeDownRegistered = false;
+      if (config.action === 1) return false;
+      config.action = 1;
+      try {
+        inputConsumer.on('keyPressed', config, callback);
+        return true;
+      } catch (fallbackError) { return false; }
     }
   }
 
+  private registerVolumePageKeys(): void {
+    if (!this.volumeUpRegistered) this.volumeUpRegistered = this.registerSingleVolumeKey(this.volumeUpConfig, this.volumeUpCallback);
+    if (!this.volumeDownRegistered) this.volumeDownRegistered = this.registerSingleVolumeKey(this.volumeDownConfig, this.volumeDownCallback);
+  }
+
   private unregisterVolumePageKeys(): void {
+    this.volumeKeyRepeater.stop();
     if (this.volumeUpRegistered) {
-      try {
-        inputConsumer.off('keyPressed', this.volumeUpCallback);
-      } catch (error) {
-      }
+      try { inputConsumer.off('keyPressed', this.volumeUpCallback); } catch (error) {}
       this.volumeUpRegistered = false;
     }
     if (this.volumeDownRegistered) {
-      try {
-        inputConsumer.off('keyPressed', this.volumeDownCallback);
-      } catch (error) {
-      }
+      try { inputConsumer.off('keyPressed', this.volumeDownCallback); } catch (error) {}
       this.volumeDownRegistered = false;
     }
   }
 
   private handleVolumePageKey(event: InputKeyEvent): void {
     if (!this.readerWindowActive || ehSettingsStore.getValue('volume_page', 'Off') !== 'On') {
+      this.volumeKeyRepeater.stop();
       return;
     }
-    const reversed = ehSettingsStore.getValue('reverse_volume_page', 'Off') === 'On';
-    if (event.key.code === KeyCode.KEYCODE_VOLUME_UP) {
-      if (reversed) {
-        this.nextReaderPage();
-      } else {
-        this.previousReaderPage();
-      }
-    } else if (event.key.code === KeyCode.KEYCODE_VOLUME_DOWN) {
-      if (reversed) {
-        this.previousReaderPage();
-      } else {
-        this.nextReaderPage();
-      }
-    }
+    const supportsRelease = (event.key.code === KeyCode.KEYCODE_VOLUME_UP ?
+      this.volumeUpConfig.action : this.volumeDownConfig.action) === 2;
+    this.volumeKeyRepeater.handleEvent(event.key.code, event.action, supportsRelease,
+      (keyCode: number, smooth: boolean) => {
+        if (!this.readerWindowActive || ehSettingsStore.getValue('volume_page', 'Off') !== 'On') {
+          this.volumeKeyRepeater.stop();
+          return;
+        }
+        const reversed = ehSettingsStore.getValue('reverse_volume_page', 'Off') === 'On';
+        if (keyCode === KeyCode.KEYCODE_VOLUME_UP) {
+          if (reversed) this.nextReaderPage(smooth); else this.previousReaderPage(smooth);
+        } else if (keyCode === KeyCode.KEYCODE_VOLUME_DOWN) {
+          if (reversed) this.previousReaderPage(smooth); else this.nextReaderPage(smooth);
+        }
+      });
   }
 
   private readerControlOverlayVisible(): boolean {
@@ -2685,14 +2684,7 @@ export struct ReaderScene {
   }
 
   private sliderBubbleX(): number {
-    const total = this.totalPages <= 0 ? 1 : this.totalPages;
-    // ArkUI Slider default blockSize=16vp, so thumb travels [8, trackWidth-8].
-    const blockRadius = 8;
-    const usableWidth = Math.max(1, this.sliderTrackWidth - 2 * blockRadius);
-    if (total <= 1) {
-      return blockRadius;
-    }
-    return blockRadius + Math.max(0, Math.min(usableWidth, usableWidth * this.sliderLiveIndex / (total - 1)));
+    return readerSliderBubbleX(this.sliderTrackWidth, this.sliderLiveIndex, this.totalPages, this.swiperReversed);
   }
 
   private sliderPageText(): string {
@@ -2782,23 +2774,23 @@ export struct ReaderScene {
     }, delay) as number;
   }
 
-  private previousReaderPage(): void {
+  private previousReaderPage(smooth: boolean = true): void {
     if (this.swiperVertical) {
       this.scrollVerticalReaderByPage(-1);
       return;
     }
-    this.jumpToAdjacentPageGroup(-1);
+    this.jumpToAdjacentPageGroup(-1, smooth);
   }
 
-  private nextReaderPage(): void {
+  private nextReaderPage(smooth: boolean = true): void {
     if (this.swiperVertical) {
       this.scrollVerticalReaderByPage(1);
       return;
     }
-    this.jumpToAdjacentPageGroup(1);
+    this.jumpToAdjacentPageGroup(1, smooth);
   }
 
-  private jumpToAdjacentPageGroup(direction: number): void {
+  private jumpToAdjacentPageGroup(direction: number, smooth: boolean = true): void {
     const groups = this.pageGroupIndexesAscending();
     const current = groups.indexOf(this.pageGroupAnchorForPageIndex(this.currentIndex));
     if (current < 0) {
@@ -2806,7 +2798,7 @@ export struct ReaderScene {
     }
     const target = current + direction;
     if (target >= 0 && target < groups.length) {
-      this.jumpTo(groups[target]);
+      this.jumpTo(groups[target], smooth);
     }
   }
 
@@ -3542,6 +3534,7 @@ export struct ReaderScene {
           sliderTrackWidth: this.sliderTrackWidth,
           sliderLiveIndex: this.sliderLiveIndex,
           totalPages: this.totalPages,
+          reversed: this.swiperReversed,
           bottomInset: this.readerBottomInset(),
           autoTransferPlaying: this.autoTransferPlaying,
           autoTransferEnabled: this.autoTransferDelayMs() > 0 && this.canGoNext(),
