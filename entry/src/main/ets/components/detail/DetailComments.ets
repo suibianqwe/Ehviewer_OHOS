@@ -88,9 +88,9 @@ export struct DetailComments {
           .fontSize(13)
           .fontColor(themeSecondaryText())
       } else {
-        ForEach(this.visibleCommentItems.slice(0, 2), (comment: GalleryComment, index: number) => {
+        ForEach(this.visibleCommentItems.slice(0, 2), (comment: GalleryComment) => {
           GalleryCommentRow({
-            comment: this.visibleCommentItems[index],
+            comment: comment,
             maxLines: 4,
             compact: true,
             openGalleryLinksInApp: true,
