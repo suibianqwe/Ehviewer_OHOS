@@ -88,9 +88,9 @@ export struct DetailComments {
           .fontSize(13)
           .fontColor(themeSecondaryText())
       } else {
-        ForEach(this.visibleCommentItems.slice(0, 2), (comment: GalleryComment, index: number) => {
+        ForEach(this.visibleCommentItems.slice(0, 2), (comment: GalleryComment) => {
           GalleryCommentRow({
-            comment: this.visibleCommentItems[index],
+            comment: comment,
             maxLines: 4,
             compact: true,
             openGalleryLinksInApp: true,
@@ -102,7 +102,10 @@ export struct DetailComments {
             onTapRow: this.onComments
           })
             .margin({ bottom: 6 })
-        }, (comment: GalleryComment, index: number) => comment.id + ':' + index.toString())
+        }, (comment: GalleryComment, index: number) =>
+          comment.id + ':' + index.toString() + ':' + comment.score.toString() + ':' +
+          (comment.voteUpEd === true ? '1' : '0') + ':' + (comment.voteDownEd === true ? '1' : '0') + ':' +
+          (comment.voteState ?? '') + ':' + comment.content.length.toString())
       }
     }
     .alignItems(HorizontalAlign.Start)

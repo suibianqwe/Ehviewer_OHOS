@@ -21,17 +21,43 @@ function viewport(scale = 1) {
   return model;
 }
 
-test('fitted images follow a diagonal drag and center again when released', () => {
+test('fitted images lock vertical offset during drag and center again when released', () => {
   const model = viewport();
   model.panStart();
   model.panUpdate(140, -120);
   assert.equal(model.currentOffsetX, 140);
-  assert.equal(model.currentOffsetY, -120);
+  assert.equal(model.currentOffsetY, 0);
   assert.equal(model.pageTurnDirection(140, -120, 0), 1);
   assert.equal(model.pageTurnDirection(140, -140, 0), 0);
   model.panEnd(false);
   assert.equal(model.currentOffsetX, 0);
   assert.equal(Math.abs(model.currentOffsetY), 0);
+});
+
+test('small zoom allows unclamped vertical and horizontal drag past edges for detail browsing and flick turns', () => {
+  const model = viewport(1.1);
+  model.panStart();
+  model.panUpdate(90, -120);
+  assert.equal(model.currentOffsetX, 90);
+  assert.equal(model.currentOffsetY, -120);
+  assert.equal(model.pageTurnDirection(90, -120, 650), 1);
+  model.panEnd(false);
+  assert.equal(model.currentOffsetX, 0);
+  assert.equal(model.currentOffsetY, -30);
+});
+
+test('wide landscape images zoomed horizontally still lock vertical offset while panning horizontally', () => {
+  const model = new PreviewModel();
+  model.setComponentSize(1000, 600);
+  model.setImageSize(1000, 400);
+  model.setScale(1.2);
+  model.panStart();
+  model.panUpdate(160, -90);
+  assert.equal(model.currentOffsetX, 160);
+  assert.equal(model.currentOffsetY, 0);
+  model.panEnd(false);
+  assert.equal(model.currentOffsetX, 100);
+  assert.equal(model.currentOffsetY, 0);
 });
 
 test('slow drags keep a valid zoomed position and count only edge overshoot for turning', () => {
