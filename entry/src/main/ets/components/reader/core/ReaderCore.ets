@@ -243,7 +243,7 @@ export class ReaderPreviewModel {
       return;
     }
     this.currentOffsetX = this.lastOffsetX + offsetX;
-    this.currentOffsetY = this.lastOffsetY + offsetY;
+    this.currentOffsetY = this.canPanVertically() ? this.lastOffsetY + offsetY : this.lastOffsetY;
   }
 
   pageTurnDirection(offsetX: number, offsetY: number, velocityX: number): number {
@@ -392,5 +392,9 @@ export class ReaderPreviewModel {
 
   private canPanHorizontally(): boolean {
     return this.maxOffsetX() > 0;
+  }
+
+  private canPanVertically(): boolean {
+    return this.maxOffsetY() > 0;
   }
 }
