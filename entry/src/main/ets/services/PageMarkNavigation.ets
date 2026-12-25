@@ -41,6 +41,8 @@ export function openMarkedPage(mark: PageMark, onEmbedded: () => void, failed: (
     onEmbedded();
     return;
   }
-  context.startAbility({ bundleName: 'yt.ehviewer.huawei', moduleName: 'entry', abilityName: 'ReaderAbility' })
+  const bundleName = context.applicationInfo !== undefined && context.applicationInfo.name.length > 0 ?
+    context.applicationInfo.name : 'yt.ehviewer.huawei';
+  context.startAbility({ bundleName: bundleName, moduleName: 'entry', abilityName: 'ReaderAbility' })
     .catch(() => { failed(); });
 }

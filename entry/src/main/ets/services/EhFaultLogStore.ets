@@ -114,7 +114,9 @@ export class EhFaultLogStore {
   private enqueue(event: hiAppEvent.AppEventInfo): void {
     if (event.name !== hiAppEvent.event.APP_CRASH && event.name !== hiAppEvent.event.APP_FREEZE) return;
     const params = event.params as FaultParams;
-    if (params.bundle_name !== undefined && params.bundle_name !== 'yt.ehviewer.huawei') return;
+    const expectedBundleName = this.context !== undefined && this.context.applicationInfo !== undefined &&
+      this.context.applicationInfo.name.length > 0 ? this.context.applicationInfo.name : 'yt.ehviewer.huawei';
+    if (params.bundle_name !== undefined && params.bundle_name !== expectedBundleName) return;
     const time = params.time;
     if (time === undefined || !Number.isFinite(time) || time <= 0) return;
     this.pending = this.pending.then(async () => {

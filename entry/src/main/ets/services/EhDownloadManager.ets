@@ -822,10 +822,12 @@ export class EhDownloadManager {
       if (!notificationEnabled) {
         throw new Error('Download notification is disabled');
       }
+      const bundleName = context.applicationInfo !== undefined && context.applicationInfo.name.length > 0 ?
+        context.applicationInfo.name : 'yt.ehviewer.huawei';
       const agentInfo: wantAgent.WantAgentInfo = {
         wants: [
           {
-            bundleName: 'yt.ehviewer.huawei',
+            bundleName: bundleName,
             moduleName: 'entry',
             abilityName: 'EntryAbility'
           }
