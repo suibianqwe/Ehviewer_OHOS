@@ -101,4 +101,21 @@ test('jumping to a remote bookmark keeps history metadata and the real preview b
   assert.equal(current.detail.thumb, 'cover');
   assert.equal(current.previewSize, 40);
   assert.equal(current.detail.previewSet[0].index, 128);
+
+  const launched = [];
+  const openStandalone = service('PageMarkNavigation', {
+    getAbilityContext: () => ({
+      applicationInfo: { name: 'yt.ehviewer.custom' },
+      startAbility: want => { launched.push(want); return Promise.resolve(); }
+    }),
+    findDetailDownloadItem: () => null,
+    EhUrl: {getGalleryDetailUrl: () => 'gallery'}, ehHistoryStore: {galleryForReader: () => ({thumb:'cover'})},
+    createDetailFromGallery: value => ({...value}), createEmptyPage: () => ({}),
+    createReaderSessionState: (detail,page,status,url,ref,site,pageIndex) => ({detail,pageIndex}),
+    readerSessionStore: {setSession: session => current=session}, ehSettingsStore: {getValue: () => 'On'}
+  }, 'openMarkedPage');
+  openStandalone({ gid:91, token:'test', index:1, pages:10, previewSize:20, pageUrl:'page' }, () => {}, () => {});
+  assert.equal(launched.length, 1);
+  assert.equal(launched[0].bundleName, 'yt.ehviewer.custom');
+  assert.equal(launched[0].abilityName, 'ReaderAbility');
 });

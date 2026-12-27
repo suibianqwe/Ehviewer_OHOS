@@ -1,3 +1,4 @@
+import { buildCommentListItems, CommentListItem } from '../../services/CommentListSupport';
 import { GalleryComment } from '../../model/GalleryModels';
 import { uiStatusText, uiText } from '../../shared/EhShared';
 import { themeAccentTextColor, themePrimaryText, themeSecondaryText, themeSurface } from '../../shared/EhTheme';
@@ -18,14 +19,17 @@ export struct DetailComments {
   onComments: () => void = () => {};
   onVoteComment: (comment: GalleryComment, vote: number) => void = (_comment: GalleryComment, _vote: number) => {};
   onOpenGalleryLink: (url: string) => void = (_url: string) => {};
-  @State visibleCommentItems: GalleryComment[] = [];
+  @State visibleCommentCount: number = 0;
+  @State previewItems: CommentListItem[] = [];
 
   aboutToAppear(): void {
     this.refreshVisibleComments();
   }
 
   private refreshVisibleComments(): void {
-    this.visibleCommentItems = ehCommentBlacklistStore.filterComments(this.comments);
+    const visible = ehCommentBlacklistStore.filterComments(this.comments);
+    this.visibleCommentCount = visible.length;
+    this.previewItems = buildCommentListItems(visible.slice(0, 2), this.previewItems);
   }
 
   build() {
@@ -44,8 +48,8 @@ export struct DetailComments {
           Text(uiText('Loading...'))
             .fontSize(13)
             .fontColor(themeSecondaryText())
-        } else if (this.visibleCommentItems.length > 0) {
-          Text(uiText('See all') + ' (' + this.visibleCommentItems.length.toString() + ')')
+        } else if (this.visibleCommentCount > 0) {
+          Text(uiText('See all') + ' (' + this.visibleCommentCount.toString() + ')')
             .fontSize(13)
             .fontColor(themeAccentTextColor())
             .onClick(() => {
@@ -83,14 +87,14 @@ export struct DetailComments {
         Text(uiText('Loading comments...'))
           .fontSize(13)
           .fontColor(themeSecondaryText())
-      } else if (this.isDetailLoaded && this.visibleCommentItems.length === 0) {
+      } else if (this.isDetailLoaded && this.visibleCommentCount === 0) {
         Text(uiStatusText(this.comments.length > 0 ? 'Comments hidden by the local blacklist' : 'No comments'))
           .fontSize(13)
           .fontColor(themeSecondaryText())
       } else {
-        ForEach(this.visibleCommentItems.slice(0, 2), (comment: GalleryComment, index: number) => {
+        ForEach(this.previewItems, (item: CommentListItem) => {
           GalleryCommentRow({
-            comment: this.visibleCommentItems[index],
+            comment: item.comment,
             maxLines: 4,
             compact: true,
             openGalleryLinksInApp: true,
@@ -102,7 +106,7 @@ export struct DetailComments {
             onTapRow: this.onComments
           })
             .margin({ bottom: 6 })
-        }, (comment: GalleryComment, index: number) => comment.id + ':' + index.toString())
+        }, (item: CommentListItem) => item.key)
       }
     }
     .alignItems(HorizontalAlign.Start)

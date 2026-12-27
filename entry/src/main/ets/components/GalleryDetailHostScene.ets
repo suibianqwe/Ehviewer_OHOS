@@ -754,8 +754,10 @@ export struct GalleryDetailHostScene {
       this.renderVersion++;
       return;
     }
+    const bundleName = context.applicationInfo !== undefined && context.applicationInfo.name.length > 0 ?
+      context.applicationInfo.name : 'yt.ehviewer.huawei';
     context.startAbility({
-      bundleName: 'yt.ehviewer.huawei',
+      bundleName: bundleName,
       moduleName: 'entry',
       abilityName: 'ReaderAbility'
     }).catch((error: Error) => {

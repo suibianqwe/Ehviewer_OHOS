@@ -322,16 +322,18 @@ export struct CommentVoteButton {
   }
 }
 
+const EMPTY_GALLERY_COMMENT: GalleryComment = {
+  id: '',
+  user: '',
+  posted: '',
+  content: '',
+  score: 0
+};
+
 @Reusable
 @Component
 export struct GalleryCommentRow {
-  @Prop comment: GalleryComment = {
-    id: '',
-    user: '',
-    posted: '',
-    content: '',
-    score: 0
-  };
+  @Prop comment: GalleryComment = EMPTY_GALLERY_COMMENT;
   maxLines: number = 1000;
   compact: boolean = false;
   openGalleryLinksInApp: boolean = false;
@@ -346,21 +348,48 @@ export struct GalleryCommentRow {
   onBlockUser: () => void = () => {};
 
   aboutToReuse(params: Record<string, Object>): void {
-    this.comment = params.comment as GalleryComment;
-    this.translateComment = (params.translateComment as boolean | undefined) ?? false;
-    this.translationPriority = (params.translationPriority as number | undefined) ?? 2;
+    if (params === undefined) {
+      return;
+    }
+    if (typeof params.maxLines === 'number') {
+      this.maxLines = params.maxLines;
+    }
+    if (typeof params.compact === 'boolean') {
+      this.compact = params.compact;
+    }
+    if (typeof params.openGalleryLinksInApp === 'boolean') {
+      this.openGalleryLinksInApp = params.openGalleryLinksInApp;
+    }
+    if (typeof params.selectableText === 'boolean') {
+      this.selectableText = params.selectableText;
+    }
+    if (typeof params.rowClickable === 'boolean') {
+      this.rowClickable = params.rowClickable;
+    }
+  }
+
+  private activeComment(): GalleryComment {
+    const current: GalleryComment | undefined = this.comment;
+    return current !== undefined ? current : EMPTY_GALLERY_COMMENT;
+  }
+
+  private commentVoteState(): string {
+    return this.activeComment().voteState ?? '';
   }
 
   private canVoteUp(): boolean {
-    return this.comment.id !== '0' && this.comment.voteUpAble === true;
+    const current = this.activeComment();
+    return current.id !== '0' && current.voteUpAble === true;
   }
 
   private canVoteDown(): boolean {
-    return this.comment.id !== '0' && this.comment.voteDownAble === true;
+    const current = this.activeComment();
+    return current.id !== '0' && current.voteDownAble === true;
   }
 
   private blockCommentUser(): void {
-    if (!ehCommentBlacklistStore.addFromComment(this.comment)) {
+    const current = this.activeComment();
+    if (!ehCommentBlacklistStore.addFromComment(current)) {
       this.showToast('This user is already blocked');
       return;
     }
@@ -379,14 +408,14 @@ export struct GalleryCommentRow {
     Column() {
       Row({ space: 8 }) {
         Column() {
-          Text(this.comment.user.length > 0 ? this.comment.user : uiText('Anonymous'))
+          Text(this.activeComment().user.length > 0 ? this.activeComment().user : uiText('Anonymous'))
             .fontSize(this.compact ? 13 : 14)
             .fontWeight(FontWeight.Medium)
             .fontColor(themePrimaryText())
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
-          Text(chineseCommentPostedText(this.comment.posted))
+          Text(chineseCommentPostedText(this.activeComment().posted))
             .fontSize(11)
             .fontColor(themeSecondaryText())
             .maxLines(1)
@@ -397,12 +426,12 @@ export struct GalleryCommentRow {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
-        Text(scoreText(this.comment.score))
+        Text(scoreText(this.activeComment().score))
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
-          .fontColor(scoreColor(this.comment.score))
+          .fontColor(scoreColor(this.activeComment().score))
           .margin({ right: 2 })
-        if (!this.compact && this.comment.user.trim().length > 0) {
+        if (!this.compact && this.activeComment().user.trim().length > 0) {
           Button({ type: ButtonType.Normal, stateEffect: true }) {
             SymbolGlyph($r('sys.symbol.xmark_circle'))
               .fontSize(21)
@@ -423,17 +452,17 @@ export struct GalleryCommentRow {
         CommentVoteButton({
           symbolIcon: $r('sys.symbol.arrow_up_circle'),
           enabledValue: this.canVoteUp(),
-          selected: this.comment.voteUpEd === true,
+          selected: this.activeComment().voteUpEd === true,
           onClickAction: () => {
-            this.onVoteComment(this.comment, 1);
+            this.onVoteComment(this.activeComment(), 1);
           }
         })
         CommentVoteButton({
           symbolIcon: $r('sys.symbol.arrow_down_circle'),
           enabledValue: this.canVoteDown(),
-          selected: this.comment.voteDownEd === true,
+          selected: this.activeComment().voteDownEd === true,
           onClickAction: () => {
-            this.onVoteComment(this.comment, -1);
+            this.onVoteComment(this.activeComment(), -1);
           }
         })
       }
@@ -441,7 +470,7 @@ export struct GalleryCommentRow {
       .margin({ bottom: 8 })
 
       CommentLinkedText({
-        html: this.comment.content,
+        html: this.activeComment().content,
         maxLines: this.maxLines,
         openGalleryLinksInApp: this.openGalleryLinksInApp,
         selectable: this.selectableText,
@@ -451,8 +480,8 @@ export struct GalleryCommentRow {
         onTapText: this.onTapRow
       })
 
-      if (this.comment.voteState !== undefined && this.comment.voteState.length > 0) {
-        Text(this.comment.voteState)
+      if (this.commentVoteState().length > 0) {
+        Text(this.commentVoteState())
           .fontSize(11)
           .fontColor(themeSecondaryText())
           .margin({ top: 8 })

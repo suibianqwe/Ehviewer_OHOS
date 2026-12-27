@@ -243,7 +243,7 @@ export class ReaderPreviewModel {
       return;
     }
     this.currentOffsetX = this.lastOffsetX + offsetX;
-    this.currentOffsetY = this.lastOffsetY + offsetY;
+    this.currentOffsetY = this.maxOffsetY() > 0 ? this.lastOffsetY + offsetY : 0;
   }
 
   pageTurnDirection(offsetX: number, offsetY: number, velocityX: number): number {

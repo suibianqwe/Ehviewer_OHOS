@@ -24,7 +24,7 @@ export function downloadNotificationText(fileName: string, status: string = 'Dow
   };
 }
 
-export async function publishDownloadResultNotification(_context: common.UIAbilityContext, id: number,
+export async function publishDownloadResultNotification(context: common.UIAbilityContext, id: number,
   fileName: string, status: string, directory: string = ''): Promise<void> {
   try {
     const text = downloadNotificationText(fileName, status);
@@ -42,7 +42,9 @@ export async function publishDownloadResultNotification(_context: common.UIAbili
       isOngoing: false
     };
     if (directory.length > 0) {
-      request.wantAgent = await createOpenDownloadDirectoryAgent(directory, id);
+      const bundleName = context.applicationInfo !== undefined && context.applicationInfo.name.length > 0 ?
+        context.applicationInfo.name : 'yt.ehviewer.huawei';
+      request.wantAgent = await createOpenDownloadDirectoryAgent(bundleName, directory, id);
     }
     await notificationManager.addSlot(notificationManager.SlotType.OTHER_TYPES).catch(() => {});
     await notificationManager.publish(request);
@@ -50,13 +52,14 @@ export async function publishDownloadResultNotification(_context: common.UIAbili
   }
 }
 
-async function createOpenDownloadDirectoryAgent(directory: string, requestCode: number): Promise<WantAgent> {
+async function createOpenDownloadDirectoryAgent(bundleName: string, directory: string,
+  requestCode: number): Promise<WantAgent> {
   const parameters: Record<string, Object> = {};
   parameters[DOWNLOAD_NOTIFICATION_OPEN_DIRECTORY_KEY] = directory;
   const info: wantAgent.WantAgentInfo = {
     wants: [
       {
-        bundleName: 'yt.ehviewer.huawei',
+        bundleName: bundleName,
         moduleName: 'entry',
         abilityName: 'EntryAbility',
         parameters: parameters
