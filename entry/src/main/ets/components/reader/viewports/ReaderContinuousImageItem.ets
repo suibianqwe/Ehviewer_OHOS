@@ -1,3 +1,4 @@
+import { ReaderContinuousZoom } from '../core/ReaderContinuousZoom';
 import { image } from '@kit.ImageKit';
 import { ReaderAnimationPlayback } from '../../../services/ReaderAnimationPlayback';
 import { GalleryPage } from '../../../model/GalleryModels';
@@ -30,9 +31,7 @@ import {
   readerPageImageCacheKey
 } from '../../../shared/EhShared';
 import {
-  READER_BASE_SCALE,
   ReaderImageCompleteEvent,
-  ReaderPreviewModel,
   cachedReaderSourceImageSize,
   cacheReaderImageComplete,
   cacheReaderSourceImageSize,
@@ -46,14 +45,12 @@ import { ReaderTranslationOverlay } from '../overlays/ReaderTranslationOverlay';
 
 @Component
 export struct ReaderContinuousImageItem {
+  initialWidth: number = 0;
   @Prop @Watch('onImageSourceChange') page: GalleryPage = createEmptyPage();
   @Prop statusText: string = '';
   @Prop @Watch('onImageSourceChange') preferOriginal: boolean = false;
   @Prop @Watch('onFitModeChange') fitMode: string = 'Fixed scale';
-  @Prop @Watch('onZoomScaleChange') zoomScale: number = READER_BASE_SCALE;
-  @Prop command: string = '';
-  @Prop @Watch('onCommandChange') commandVersion: number = 0;
-  @Prop sharedOffsetX: number = 0;
+  @ObjectLink zoom: ReaderContinuousZoom;
   @Prop @Watch('onActiveChange') isActive: boolean = false;
   @Prop @Watch('onHdrEnabledChange') hdrEnabled: boolean = false;
   @Prop @Watch('onImageAdjustmentChange') imageAdjustmentSettings: ReaderImageAdjustmentSettings =
@@ -72,14 +69,6 @@ export struct ReaderContinuousImageItem {
   onRetry: () => void = () => {};
   onImageLongPress: () => void = () => {};
   onImageSizeChange: (width: number, height: number) => void = (_width: number, _height: number) => {};
-  onZoomChange: (percent: number) => void = (_percent: number) => {};
-  onZoomCommit: (percent: number) => void = (_percent: number) => {};
-  onHorizontalBoundsChange: (maxOffsetX: number) => void = (_maxOffsetX: number) => {};
-  onHorizontalDragStart: (maxOffsetX: number) => void = (_maxOffsetX: number) => {};
-  onHorizontalDragUpdate: (offsetX: number, maxOffsetX: number) => void = (_offsetX: number, _maxOffsetX: number) => {};
-  onHorizontalDragEnd: (velocityX: number, maxOffsetX: number) => void = (_velocityX: number, _maxOffsetX: number) => {};
-
-  @State imageModel: ReaderPreviewModel = new ReaderPreviewModel();
   @State completedImageUrl: string = '';
   @State failedImageUrl: string = '';
   @State sourceImageWidth: number = 0;
@@ -98,9 +87,6 @@ export struct ReaderContinuousImageItem {
   @State animationPlayback: ReaderAnimationPlayback = new ReaderAnimationPlayback();
   @State imageInViewport: boolean = false;
   @State resolvedImageUrl: string = '';
-  private isPinching: boolean = false;
-  private pinchStartScale: number = READER_BASE_SCALE;
-  private lastCommandVersion: number = -1;
   private sourceSizeRequestId: number = 0;
   private downloadProgressRequestId: number = 0;
   private retainedImageUrl: string = '';
@@ -118,34 +104,23 @@ export struct ReaderContinuousImageItem {
   private retainedCropKey: string = '';
 
   aboutToAppear(): void {
+    // A newly materialized row needs a realistic height before List resolves scrollToIndex.
+    if (this.initialWidth > 1) {
+      this.componentWidth = this.initialWidth;
+    }
     this.onImageSourceChange();
     this.onFitModeChange();
   }
 
   aboutToDisappear(): void {
-    this.isPinching = false;
     this.releaseRuntimeState();
   }
 
   onActiveChange(): void {
     if (this.isActive) {
+      this.reportHorizontalBounds();
       this.startDownloadProgressMonitor();
     }
-  }
-
-  onCommandChange(): void {
-    if (!this.isActive || this.commandVersion === this.lastCommandVersion) {
-      return;
-    }
-    this.lastCommandVersion = this.commandVersion;
-    if (this.command !== 'double_zoom') {
-      return;
-    }
-    this.getUIContext().animateTo({ duration: 240, curve: Curve.EaseOut }, () => {
-      this.imageModel.toggleDoubleTap(this.componentWidth / 2, this.itemHeight() / 2);
-      this.reportState();
-      this.commitZoomState();
-    });
   }
 
   private imageUrl(): string {
@@ -601,30 +576,14 @@ export struct ReaderContinuousImageItem {
 
   private onFitModeChange(): void {
     this.updateDisplayImageSize();
-    this.syncFixedScale();
-    this.reportState();
-  }
-
-  private syncFixedScale(): void {
-    if (normalizePageScalingOption(this.fitMode) === 'Fixed scale') {
-      this.imageModel.setScale(this.zoomScale);
-    } else {
-      this.imageModel.reset();
-    }
-  }
-
-  onZoomScaleChange(): void {
-    if (!this.isPinching && normalizePageScalingOption(this.fitMode) === 'Fixed scale') {
-      this.imageModel.setScale(this.zoomScale);
-    }
   }
 
   private displayWidth(): number {
-    return Math.max(1, this.displayImageWidth * this.imageModel.currentScale);
+    return Math.max(1, this.displayImageWidth * this.zoom.scale);
   }
 
   private displayHeight(): number {
-    return Math.max(120, this.displayImageHeight * this.imageModel.currentScale);
+    return Math.max(1, this.displayImageHeight * this.zoom.scale);
   }
 
   private loadCropRect(): void {
@@ -689,7 +648,7 @@ export struct ReaderContinuousImageItem {
 
   // 连续阅读时让 SR/HDR 角标贴在图片左下角：图片横向居中并可能带共享平移，超出屏幕时贴住左边缘。
   private badgeAnchorX(): number {
-    return Math.max(8, (this.componentWidth - this.displayWidth()) / 2 + this.sharedOffsetX + 8);
+    return Math.max(8, (this.componentWidth - this.displayWidth()) / 2 + this.zoom.offsetX + 8);
   }
 
   private badgeAnchorY(): number {
@@ -710,9 +669,8 @@ export struct ReaderContinuousImageItem {
       width = this.componentWidth;
     }
     this.displayImageWidth = Math.max(1, width);
-    this.displayImageHeight = Math.max(120, this.displayImageWidth * sourceHeight / sourceWidth);
-    this.imageModel.setComponentSize(this.componentWidth, this.displayImageHeight);
-    this.imageModel.setImageSize(this.displayImageWidth, this.displayImageHeight);
+    this.displayImageHeight = this.componentWidth > 1 ?
+      Math.max(1, this.displayImageWidth * sourceHeight / sourceWidth) : 120;
     this.reportHorizontalBounds();
   }
 
@@ -750,22 +708,12 @@ export struct ReaderContinuousImageItem {
     this.onImageSizeChange(this.visibleSourceWidth(), this.visibleSourceHeight());
   }
 
-  private reportState(): void {
-    this.onZoomChange(this.imageModel.zoomPercent());
-    this.reportHorizontalBounds();
-  }
-
-  private commitZoomState(): void {
-    if (this.isActive) {
-      this.onZoomCommit(this.imageModel.zoomPercent());
-    }
-  }
-
   private shouldHandleImagePan(event: BaseGestureEvent): boolean {
     const panEvent = event as PanGestureEvent;
-    return this.imageModel.shouldHandleContinuousImagePan(
+    return this.zoom.shouldHandleContinuousImagePan(
       panEvent.offsetX,
-      panEvent.velocityX
+      panEvent.offsetY,
+      this.horizontalMaxOffsetX()
     );
   }
 
@@ -775,7 +723,7 @@ export struct ReaderContinuousImageItem {
 
   private reportHorizontalBounds(): void {
     if (this.isActive) {
-      this.onHorizontalBoundsChange(this.horizontalMaxOffsetX());
+      this.zoom.setNaturalWidth(this.displayImageWidth, this.componentWidth);
     }
   }
 
@@ -828,7 +776,7 @@ export struct ReaderContinuousImageItem {
         .width(this.displayWidth())
         .height(this.displayHeight())
         .clip(true)
-        .translate({ x: this.sharedOffsetX, y: 0 })
+        .translate({ x: this.zoom.offsetX, y: 0 })
         if (this.hdrPixelMap !== undefined) {
           Text(this.hdrFromSuperResolution ? 'SR+HDR' : 'HDR')
             .fontSize('9vp')
@@ -893,47 +841,21 @@ export struct ReaderContinuousImageItem {
                 this.onImageLongPress();
               }
             }),
-          PinchGesture({ fingers: 2, distance: 1 })
-            .onActionStart((event: GestureEvent) => {
-              this.isPinching = true;
-              this.pinchStartScale = this.imageModel.currentScale;
-              this.imageModel.pinchStart(event.pinchCenterX, event.pinchCenterY);
-            })
-            .onActionUpdate((event: GestureEvent) => {
-              if (event.scale <= 0 || Number.isNaN(event.scale)) {
-                return;
-              }
-              this.imageModel.setScale(this.pinchStartScale * event.scale);
-              this.reportState();
-            })
-            .onActionEnd(() => {
-              this.imageModel.pinchEnd();
-              this.isPinching = false;
-              this.reportState();
-              this.commitZoomState();
-            })
-            .onActionCancel(() => {
-              this.imageModel.pinchEnd();
-              this.isPinching = false;
-              this.reportState();
-              this.commitZoomState();
-            }),
-          PanGesture({ fingers: 1, distance: 3 })
+          PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 3 })
             .onActionStart(() => {
-              this.onHorizontalDragStart(this.horizontalMaxOffsetX());
-              this.reportState();
+              this.zoom.startDrag(this.horizontalMaxOffsetX());
             })
             .onActionUpdate((event: GestureEvent) => {
-              this.onHorizontalDragUpdate(event.offsetX, this.horizontalMaxOffsetX());
-              this.reportState();
+              this.zoom.drag(event.offsetX, this.horizontalMaxOffsetX());
             })
             .onActionEnd((event: GestureEvent) => {
-              this.onHorizontalDragEnd(event.velocityX, this.horizontalMaxOffsetX());
-              this.reportState();
+              const velocity = event.velocityX;
+              this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseOut }, () => {
+                this.zoom.settle(velocity, this.horizontalMaxOffsetX());
+              });
             })
             .onActionCancel(() => {
-              this.onHorizontalDragEnd(0, this.horizontalMaxOffsetX());
-              this.reportState();
+              this.zoom.settle(0, this.horizontalMaxOffsetX());
             })
         )
       )

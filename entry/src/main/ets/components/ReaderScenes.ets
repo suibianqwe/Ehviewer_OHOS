@@ -1,3 +1,4 @@
+import { ReaderContinuousZoom } from './reader/core/ReaderContinuousZoom';
 import { PageMark, pageMarks } from '../services/PageMarkStore';
 import { PageMarkPanel } from './PageMarkPanel';
 import { MEMORY_PRESSURE_KEY } from '../services/MemoryPressure';
@@ -17,24 +18,16 @@ import { GalleryPage, GalleryPreview, GallerySite } from '../model/GalleryModels
 import { ReaderPageTranslation } from '../model/ReaderTranslationModels';
 import {
   applyAppColorMode, applyReaderWindowState, applyReaderBrightnessFromSettings,
-  getMainWindow, getReaderWindow, isEmbeddedReaderActive, rememberMainWindow, rememberReaderWindow,
+  getMainWindow, getReaderWindow, isEmbeddedReaderActive, mainContentWidthFallbackVp, rememberMainWindow, rememberReaderWindow,
   readerOrientationFromImageMatch, readerOrientationFromSetting, readerScreenRotationSetting,
   setEmbeddedReaderActive, setReaderAutoPlaybackActive, setReaderTransientStatusBarVisible,
 } from '../services/EhWindowImmersive';
 import { READER_TRANSLATION_BUTTON_VISIBLE_KEY, ehSettingsStore } from '../services/EhSettingsStore';
 import {
-  activeReaderPresetProfile,
-  allReaderPresetProfiles,
-  createReaderPresetValues,
-  deleteCustomReaderPreset,
-  findReaderPresetByName,
-  findReaderPresetProfile,
-  ReaderPresetProfile,
-  ReaderPresetSaveResult,
-  ReaderPresetValues,
-  READER_CUSTOM_PRESETS_SETTING_KEY,
-  saveCustomReaderPreset,
-  saveReaderPreset,
+  activeReaderPresetProfile, allReaderPresetProfiles, createReaderPresetValues,
+  deleteCustomReaderPreset, findReaderPresetByName, findReaderPresetProfile,
+  ReaderPresetProfile, ReaderPresetSaveResult, ReaderPresetValues,
+  READER_CUSTOM_PRESETS_SETTING_KEY, saveCustomReaderPreset, saveReaderPreset,
 } from '../services/ReaderPresetSupport';
 import { galleryPageCache } from '../services/GalleryPageCache';
 import {
@@ -201,7 +194,7 @@ export struct ReaderScene {
   @State currentIndex: number = 0;
   @State zoomPercent: number = 100;
   @State fixedScale: number = READER_BASE_SCALE;
-  @State continuousOffsetX: number = 0;
+  @State continuousZoom: ReaderContinuousZoom = new ReaderContinuousZoom();
   @State viewportCommand: string = '';
   @State viewportCommandVersion: number = 0;
   @State readerPageImageSizeRevision: number = 0;
@@ -253,7 +246,6 @@ export struct ReaderScene {
   private activeImageHeight: number = 0;
   private pairedViewportIndex: number = -1;
   private mountedPairedPageKeys: string[] = [];
-  private continuousDragStartOffsetX: number = 0;
   private comicTranslationDragStartX: number = 0;
   private comicTranslationDragStartY: number = 0;
   private comicTranslationLongPressHandled: boolean = false;
@@ -374,6 +366,9 @@ export struct ReaderScene {
       setEmbeddedReaderActive(true);
     }
     this.fitMode = normalizePageScalingOption(ehSettingsStore.getValue('page_scaling', 'Fit screen'));
+    if (this.readerLayoutWidth <= 1) {
+      this.readerLayoutWidth = mainContentWidthFallbackVp((px: number) => this.getUIContext().px2vp(px));
+    }
     this.startPosition = normalizeStartPositionOption(ehSettingsStore.getValue('start_position', 'Center'));
     this.menuTheme = currentThemeName();
     this.menuReaderBackground = ehSettingsStore.getValue('reader_background', 'Deep gray');
@@ -649,6 +644,7 @@ export struct ReaderScene {
   }
 
   onGalleryIdChange(): void {
+    this.continuousZoom.reset();
     this.imageProcessingPrefetchScope.clear();
     this.resetPairedViewport();
     if (!this.resetReaderImageSizesForGallery()) {
@@ -758,10 +754,14 @@ export struct ReaderScene {
       } catch (e) {}
     }
     if (this.swiperVertical) {
+      if (!oldVertical) {
+        this.continuousZoom.reset(this.isFixedScaleMode() ? this.fixedScale : READER_BASE_SCALE);
+      }
       if (!oldVertical || oldReversed !== this.swiperReversed) {
         this.scheduleContinuousPageSync(this.currentIndex, false);
       }
     } else if (oldVertical) {
+      this.continuousZoom.end();
       this.clearContinuousPageSync();
     }
   }
@@ -816,7 +816,8 @@ export struct ReaderScene {
     const pageGroupChanged = targetIndex !== this.currentIndex;
     if (pageGroupChanged) {
       this.resetPairedViewport();
-      this.zoomPercent = this.isFixedScaleMode() ? Math.round(this.fixedScale * 100) : 100;
+      this.zoomPercent = this.isContinuousVerticalMode() ? Math.round(this.continuousZoom.scale * 100) :
+        (this.isFixedScaleMode() ? Math.round(this.fixedScale * 100) : 100);
     }
     this.currentIndex = targetIndex;
     if (!this.sliderDragging) {
@@ -1354,7 +1355,14 @@ export struct ReaderScene {
   }
 
   private issueViewportCommand(command: string, centerX: number = -1, centerY: number = -1): void {
-    if (!this.isContinuousVerticalMode() && this.pairedPageGroupMounted(this.currentIndex)) {
+    if (this.isContinuousVerticalMode()) {
+      const x = centerX >= 0 ? centerX : this.readerLayoutWidth / 2;
+      const y = centerY >= 0 ? centerY : this.readerLayoutHeight / 2;
+      this.continuousZoom.command(this.continuousScroller, this.readerLayoutWidth, x, y, command);
+      this.finishContinuousZoom();
+      return;
+    }
+    if (this.pairedPageGroupMounted(this.currentIndex)) {
       this.syncPairedViewport(this.currentIndex);
       if (command === 'zoom_in') {
         this.pairedImageModel.zoomBy(1.25);
@@ -2724,7 +2732,8 @@ export struct ReaderScene {
     this.resetPairedViewport();
     this.resetActiveImageSize();
     this.currentIndex = target;
-    this.zoomPercent = this.isFixedScaleMode() ? Math.round(this.fixedScale * 100) : 100;
+    this.zoomPercent = this.isContinuousVerticalMode() ? Math.round(this.continuousZoom.scale * 100) :
+        (this.isFixedScaleMode() ? Math.round(this.fixedScale * 100) : 100);
     this.imageActionsVisible = false;
     this.syncPairedViewport(target);
     if (this.autoTransferPlaying) {
@@ -2776,8 +2785,13 @@ export struct ReaderScene {
         this.continuousScroller.scrollToIndex(this.visualIndexForPageIndex(target), smooth, ScrollAlign.START);
       } catch (error) {
       }
-      if (attempt < 2 && target === this.continuousScrollTarget && revision === this.continuousScrollRevision) {
-        this.scheduleContinuousPageSyncAttempt(target, revision, false, attempt + 1);
+      if (target === this.continuousScrollTarget && revision === this.continuousScrollRevision) {
+        if (attempt < 2) {
+          this.scheduleContinuousPageSyncAttempt(target, revision, false, attempt + 1);
+        } else {
+          // A short final item may never become the first visible row.
+          this.continuousScrollTarget = -1;
+        }
       }
     }, delay) as number;
   }
@@ -2856,8 +2870,12 @@ export struct ReaderScene {
 
   private onContinuousScrollIndex(index: number, lastIndex: number = index): void {
     const pageIndex = this.pageIndexForVisualIndex(index);
+    const endPage = this.pageIndexForVisualIndex(lastIndex);
+    let anchor = pageIndex;
     if (this.continuousScrollTarget >= 0) {
-      if (pageIndex !== this.continuousScrollTarget) {
+      if (endPage === this.totalPages - 1 && pageIndex <= this.continuousScrollTarget) {
+        anchor = this.continuousScrollTarget;
+      } else if (pageIndex !== this.continuousScrollTarget) {
         return;
       }
       this.continuousScrollTarget = -1;
@@ -2866,7 +2884,6 @@ export struct ReaderScene {
         this.continuousScrollTimer = -1;
       }
     }
-    const endPage = this.pageIndexForVisualIndex(lastIndex);
     const first = Math.min(pageIndex, endPage);
     const last = Math.max(pageIndex, endPage);
     const previous = this.continuousVisiblePageIndexes;
@@ -2878,15 +2895,15 @@ export struct ReaderScene {
       this.continuousVisiblePageIndexes = visible;
       this.onVisiblePageIndexesChange(visible);
     }
-    if (pageIndex === this.currentIndex) {
+    if (anchor === this.currentIndex) {
       return;
     }
-    this.currentIndex = pageIndex;
+    this.currentIndex = anchor;
     if (!this.sliderDragging) {
-      this.sliderLiveIndex = pageIndex;
+      this.sliderLiveIndex = anchor;
     }
     this.scheduleImageProcessingPrefetch();
-    this.onJump(pageIndex);
+    this.onJump(anchor);
   }
 
   private resetActiveImageSize(): void {
@@ -2894,33 +2911,13 @@ export struct ReaderScene {
     this.activeImageHeight = 0;
   }
 
-  private clampContinuousOffsetX(value: number, maxOffsetX: number): number {
-    const maxX = Math.max(0, maxOffsetX);
-    return Math.max(-maxX, Math.min(maxX, value));
-  }
-
-  private onContinuousHorizontalBoundsChange(maxOffsetX: number): void {
-    const clamped = this.clampContinuousOffsetX(this.continuousOffsetX, maxOffsetX);
-    if (Math.abs(clamped - this.continuousOffsetX) > 0.5) {
-      this.continuousOffsetX = clamped;
+  private finishContinuousZoom(): void {
+    this.continuousZoom.end();
+    this.zoomPercent = Math.round(this.continuousZoom.scale * 100);
+    if (this.isFixedScaleMode()) {
+      this.fixedScale = this.continuousZoom.scale;
+      this.scheduleImageProcessingPrefetch();
     }
-  }
-
-  private onContinuousHorizontalDragStart(maxOffsetX: number): void {
-    this.continuousDragStartOffsetX = this.clampContinuousOffsetX(this.continuousOffsetX, maxOffsetX);
-    this.continuousOffsetX = this.continuousDragStartOffsetX;
-  }
-
-  private onContinuousHorizontalDragUpdate(offsetX: number, maxOffsetX: number): void {
-    this.continuousOffsetX = this.clampContinuousOffsetX(this.continuousDragStartOffsetX + offsetX, maxOffsetX);
-  }
-
-  private onContinuousHorizontalDragEnd(velocityX: number, maxOffsetX: number): void {
-    const inertiaX = Math.abs(velocityX) > 20 ? Math.max(-180, Math.min(180, velocityX * 0.12)) : 0;
-    this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseOut, expectedFrameRateRange: this.motionRate }, () => {
-      this.continuousOffsetX = this.clampContinuousOffsetX(this.continuousOffsetX + inertiaX, maxOffsetX);
-    });
-    this.continuousDragStartOffsetX = this.continuousOffsetX;
   }
 
   private onActiveImageSizeChange(width: number, height: number): void {
@@ -3367,14 +3364,12 @@ export struct ReaderScene {
               // The item owns per-page async image pipelines; reuse would risk state bleed.
               // eslint-disable-next-line @performance/hp-arkui-use-reusable-component
               ReaderContinuousImageItem({
+                initialWidth: this.readerLayoutWidth,
                 page: this.pageForIndex(item.index),
                 statusText: item.index === this.pageIndex ? this.statusText : uiText('Image page is loading'),
                 preferOriginal: this.preferOriginal,
                 fitMode: this.fitMode,
-                zoomScale: this.fixedScale,
-                command: this.viewportCommand,
-                commandVersion: this.viewportCommandVersion,
-                sharedOffsetX: this.continuousOffsetX,
+                zoom: this.continuousZoom,
                 isActive: item.index === this.currentIndex,
                 hdrEnabled: this.sdrToHdrEnabled &&
                   Math.abs(item.index - this.currentIndex) <= this.readerContinuousCacheCount(),
@@ -3402,32 +3397,6 @@ export struct ReaderScene {
                   if (item.index === this.currentIndex) {
                     this.onActiveImageSizeChange(width, height);
                   }
-                },
-                onZoomChange: (percent: number) => {
-                  this.zoomPercent = percent;
-                },
-                onZoomCommit: (percent: number) => {
-                  this.fixedScale = Math.max(READER_MIN_SCALE, Math.min(READER_MAX_SCALE, percent / 100));
-                },
-                onHorizontalBoundsChange: (maxOffsetX: number) => {
-                  if (item.index === this.currentIndex) {
-                    this.onContinuousHorizontalBoundsChange(maxOffsetX);
-                  }
-                },
-                onHorizontalDragStart: (maxOffsetX: number) => {
-                  if (item.index === this.currentIndex) {
-                    this.onContinuousHorizontalDragStart(maxOffsetX);
-                  }
-                },
-                onHorizontalDragUpdate: (offsetX: number, maxOffsetX: number) => {
-                  if (item.index === this.currentIndex) {
-                    this.onContinuousHorizontalDragUpdate(offsetX, maxOffsetX);
-                  }
-                },
-                onHorizontalDragEnd: (velocityX: number, maxOffsetX: number) => {
-                  if (item.index === this.currentIndex) {
-                    this.onContinuousHorizontalDragEnd(velocityX, maxOffsetX);
-                  }
                 }
               })
                 .width('100%')
@@ -3440,6 +3409,26 @@ export struct ReaderScene {
         .backgroundColor(this.currentReaderBackgroundColor())
         .scrollBar(BarState.Off)
         .cachedCount(this.readerContinuousCacheCount())
+        .priorityGesture(
+          PinchGesture({ fingers: 2, distance: 1 })
+            .onActionStart((event: GestureEvent) => {
+              this.clearScreenTapTimer();
+              this.clearContinuousPageSync();
+              this.continuousZoom.begin(this.continuousScroller, this.readerLayoutWidth,
+                event.pinchCenterX, event.pinchCenterY);
+            })
+            .onActionUpdate((event: GestureEvent) => {
+              this.continuousZoom.update(this.continuousScroller, this.readerLayoutWidth,
+                event.scale, event.pinchCenterX, event.pinchCenterY);
+            })
+            .onActionEnd(() => { this.finishContinuousZoom(); })
+            .onActionCancel(() => { this.finishContinuousZoom(); })
+        )
+        .onTouch((event: TouchEvent) => {
+          if (event.type === TouchType.Down && this.continuousScrollTarget >= 0) {
+            this.clearContinuousPageSync();
+          }
+        })
         .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         .onScrollIndex((first: number, last: number) => {
           this.onContinuousScrollIndex(first, last);

@@ -346,11 +346,6 @@ export class ReaderPreviewModel {
     return Math.round(this.currentScale * 100);
   }
 
-  shouldHandleContinuousImagePan(offsetX: number, velocityX: number): boolean {
-    const x = Math.abs(offsetX) >= 1 ? Math.abs(offsetX) : Math.abs(velocityX);
-    return this.canPanHorizontally() && x > 0.5;
-  }
-
   private commit(): void {
     this.lastScale = this.currentScale;
     this.lastOffsetX = this.currentOffsetX;
@@ -388,9 +383,5 @@ export class ReaderPreviewModel {
     const maxY = this.maxOffsetY();
     this.currentOffsetX = Math.max(-maxX, Math.min(maxX, this.currentOffsetX));
     this.currentOffsetY = Math.max(-maxY, Math.min(maxY, this.currentOffsetY));
-  }
-
-  private canPanHorizontally(): boolean {
-    return this.maxOffsetX() > 0;
   }
 }

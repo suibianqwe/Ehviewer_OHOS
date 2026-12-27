@@ -86,3 +86,20 @@ test('continuous visible range reports additions and removals once, without losi
   assert.deepEqual(visible.at(-1), [10, 11]);
   assert.deepEqual(jumps, [1, 10]);
 });
+
+test('continuous list accepts a short last page and follows the next manual scroll', () => {
+  const scroll = Function('return {' + method(scene, 'onContinuousScrollIndex') + '}.onContinuousScrollIndex;')();
+  const state = {
+    totalPages: 50, currentIndex: 49, continuousScrollTarget: 49, continuousScrollTimer: -1,
+    continuousVisiblePageIndexes: [], pageIndexForVisualIndex: index => index,
+    onVisiblePageIndexesChange() {}, scheduleImageProcessingPrefetch() {}, onJump() {}
+  };
+  scroll.call(state, 48, 49);
+  assert.equal(state.currentIndex, 49);
+  assert.deepEqual(state.continuousVisiblePageIndexes, [48, 49]);
+  assert.equal(state.continuousScrollTarget, -1);
+  scroll.call(state, 47, 48);
+  assert.equal(state.currentIndex, 47);
+  assert.match(item, /PanGesture\(\{ fingers: 1, direction: PanDirection.Horizontal/);
+  assert.match(item, /shouldHandleContinuousImagePan\(\s*panEvent.offsetX,\s*panEvent.offsetY/);
+});

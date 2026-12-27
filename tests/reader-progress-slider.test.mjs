@@ -18,7 +18,7 @@ function reader(vertical = false, paired = false) {
   const events = [];
   const state = {
     events, totalPages: 100, currentIndex: 0, sliderLiveIndex: 0, sliderDragging: false,
-    autoTransferPlaying: false,
+    autoTransferPlaying: false, continuousZoom: { scale: 1.75 },
     clampReaderPageIndex: value => Math.max(0, Math.min(99, Math.round(value))),
     pageGroupAnchorForPageIndex: index => paired ? index - index % 2 : index,
     resetPairedViewport() {}, resetActiveImageSize() {}, isFixedScaleMode: () => false,
@@ -67,5 +67,6 @@ test('continuous reading follows moving directly and ordinary page changes retai
   assert.deepEqual(state.events, [['scroll', 30, false], ['load', 30]]);
   state.sliderDragging = false;
   state.jumpTo(31);
+  assert.equal(state.zoomPercent, 175);
   assert.deepEqual(state.events.slice(-2), [['scroll', 31, true], ['load', 31]]);
 });
