@@ -11,7 +11,6 @@ const IMAGE_SRC_ACTION_PATTERN: RegExp = /<img[^>]*src=["']([^"']+)["'][^>]*(onc
 const IMAGE_LINK_PATTERN: RegExp = /<a[^>]+href=["']([^"']+)["'][^>]*>\s*<img/i;
 const SKIP_HATH_KEY_PATTERN: RegExp = /onclick=["']return nl\(['"]([^'")]+)['"]\)/i;
 const ORIGIN_IMAGE_URL_PATTERN: RegExp = /<a[^>]+href=["']([^"']*fullimg[^"']*)["'][^>]*>/i;
-const ORIGIN_IMAGE_PROMPT_PATTERN: RegExp = /prompt\(['"]Copy the URL below\.['"],\s*['"]([^'"]+)['"]\)/i;
 const SHOW_KEY_PATTERN: RegExp = /var\s+showkey\s*=\s*["']([0-9a-z]+)["'];/i;
 
 export interface GalleryPageParseResult {
@@ -77,12 +76,7 @@ function parseImageUrl(body: string): string {
 
 function parseOriginImageUrl(body: string): string {
   const direct = ORIGIN_IMAGE_URL_PATTERN.exec(body);
-  if (direct !== null) {
-    return decodeHtml(direct[1]);
-  }
-
-  const prompt = ORIGIN_IMAGE_PROMPT_PATTERN.exec(body);
-  return prompt === null ? '' : decodeHtml(prompt[1]);
+  return direct === null ? '' : decodeHtml(direct[1]);
 }
 
 function parseFirst(body: string, pattern: RegExp): string {
