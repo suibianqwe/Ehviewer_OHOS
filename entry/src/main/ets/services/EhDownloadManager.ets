@@ -549,7 +549,7 @@ export class EhDownloadManager {
         const downloaded = await this.downloadPageWithRetry(context, item, detail, detailUrl, pageIndex, total, state);
         const savedPath = existingPath.length > 0 ?
           await readerPageSourceGuard.repairDownload(existingPath, downloaded.cachedPath) :
-          ehDownloadFileStore.savePageImage(context, detail, downloaded.page, pageIndex,
+          await ehDownloadFileStore.savePageImage(context, detail, downloaded.page, pageIndex,
             downloaded.cachedPath, downloadDirectory);
         if (existingPath.length > 0 && savedPath === downloaded.cachedPath) {
           throw new Error('Unable to repair downloaded page; original retained');
