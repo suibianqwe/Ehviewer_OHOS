@@ -49,32 +49,29 @@ import { DownloadReorderController } from '../services/DownloadReorderController
 import { applyDownloadProgressUpdates, DownloadListProjection } from '../services/DownloadListProjection';
 import {
   clampDownloadPageIndex, downloadListPageSize, downloadPageStartOffset, downloadTotalPages,
-  isDownloadListPaginationEnabled, sliceDownloadPage,
+  isDownloadListPaginationEnabled, isDownloadListPaginationPinned, sliceDownloadPage,
 } from '../services/DownloadPaginationSupport';
 import { ArrayDataSource } from '../shared/ListDataSource';
 import { GALLERY_THUMBNAIL_CACHE_COUNT, GALLERY_THUMBNAIL_PREFETCH_AFTER, GALLERY_THUMBNAIL_PREFETCH_BEFORE } from './GalleryListSupport';
 import { SettingsOptionPanel } from './SettingsPanels';
-import { LANGUAGE_REVISION_KEY, STATUS_BAR_HEIGHT_KEY, nextFloatingToolbarOffset, runDetailBackHandler, setActiveBackHandler } from '../shared/EhShared';
-import { sortedStringKey, toggleStringValue } from '../shared/EhShared';
+import {
+  cloneGalleryDetail, cloneGalleryInfo, createEmptyDetail, currentGallerySite, defaultDownloadLabelChoice,
+  downloadProgressText, downloadSizeText, DOWNLOAD_STATUS_FILTER_OPTIONS, filterDownloadItems,
+  galleryDetailCardPreferredWidth, galleryListMode, galleryThumbnailPreferredColumnWidth,
+  getAbilityContext, LANGUAGE_REVISION_KEY, nextFloatingToolbarOffset, prefetchThumbnailImage,
+  runDetailBackHandler, saveDefaultDownloadLabelChoice, setActiveBackHandler, sortedStringKey,
+  STATUS_BAR_HEIGHT_KEY, toggleStringValue, uiStatusText, uiText,
+} from '../shared/EhShared';
 import { GalleryCardScrollAnchor } from '../shared/GalleryCardScrollAnchor';
 import {
   galleryListColumnCount, galleryListColumnsTemplate, galleryListHorizontalPadding, galleryListTopInset,
   galleryListViewportHeight,
 } from '../shared/AdaptiveGalleryListLayout';
 import {
-  cloneGalleryDetail, cloneGalleryInfo, createEmptyDetail, currentGallerySite, defaultDownloadLabelChoice,
-  downloadProgressText, downloadSizeText, DOWNLOAD_STATUS_FILTER_OPTIONS, filterDownloadItems,
-  galleryDetailCardPreferredWidth, galleryListMode, galleryThumbnailPreferredColumnWidth,
-  getAbilityContext, prefetchThumbnailImage, saveDefaultDownloadLabelChoice, uiText, uiStatusText,
-} from '../shared/EhShared';
-import {
-  themeAccentTextColor, themeFieldBackground, themeOnPrimaryText, themePageBackground, themePrimaryColor,
-  themePrimaryText, themeSecondaryText, themeShadowColor, themeSurface, themeTertiaryText,
+  themeAccentTextColor, themePageBackground, themePrimaryText, themeSecondaryText,
+  themeShadowColor, themeSurface, themeTertiaryText,
 } from '../shared/EhTheme';
-import {
-  uiAdaptiveToolbarHeight, uiButtonMaterial, uiTransparentButtonBackgroundEffect, uiListGap,
-  uiMaterialBackground, uiMaterialForegroundColor, uiRadius, uiSearchFieldHeight,
-} from '../shared/EhUiStyle';
+import { uiAdaptiveToolbarHeight, uiListGap, uiRadius } from '../shared/EhUiStyle';
 import { GalleryHomeNavBarHost, GalleryToolbarOffset, GalleryToolbarOffsetBinding } from './GalleryNavHosts';
 import { PopupScrim } from './PopupScrim';
 import { GalleryListRow, GalleryThumbCard, markGalleryListScrolling } from './GalleryCards';
@@ -104,7 +101,9 @@ import {
 import {
   DownloadStatusFilterOverlay, DownloadToolColumn, DownloadCardStatus, DownloadCardState,
 } from './DownloadComponents';
-import { DownloadJumpOverlay, DownloadPaginationFooter } from './DownloadPaginationComponents';
+import {
+  DOWNLOAD_PINNED_PAGINATION_BAR_CONTENT_HEIGHT, DownloadJumpOverlay, DownloadPaginationFooter,
+} from './DownloadPaginationComponents';
 
 function normalizeSceneScrollOffset(offset: number): number {
   if (offset <= 1 || Number.isNaN(offset)) {
@@ -254,6 +253,7 @@ export struct DownloadScene {
   @State downloadJumpDraft: string = '1';
   @State downloadJumpPageIndex: number = 0;
   @State downloadPaginationEnabled: boolean = isDownloadListPaginationEnabled();
+  @State downloadPaginationPinned: boolean = isDownloadListPaginationPinned();
   @State downloadPageSize: number = downloadListPageSize();
   private downloadListSource: ArrayDataSource<DownloadInfo> = new ArrayDataSource<DownloadInfo>([]);
   @State viewportHeight: number = 0;
@@ -320,21 +320,14 @@ export struct DownloadScene {
     if (context !== undefined) {
       ehSettingsStore.ensureLoaded(context).then(() => {
         const nextSortMode = normalizeDownloadSortMode(ehSettingsStore.getValue(DOWNLOAD_SORT_SETTING_KEY, 'Default'));
-        const nextDragSort = nextSortMode === 'Manual' &&
-          ehSettingsStore.getValue(DOWNLOAD_DRAG_SORT_SETTING_KEY, 'Off') === 'On';
-        const nextPagination = isDownloadListPaginationEnabled();
-        const nextPageSize = downloadListPageSize();
+        const nextDragSort = nextSortMode === 'Manual' && ehSettingsStore.getValue(DOWNLOAD_DRAG_SORT_SETTING_KEY, 'Off') === 'On';
         const sortChanged = nextSortMode !== this.sortMode || nextDragSort !== this.dragSortEnabled;
-        const pageConfigChanged = nextPagination !== this.downloadPaginationEnabled || nextPageSize !== this.downloadPageSize;
+        const pageConfigChanged = isDownloadListPaginationEnabled() !== this.downloadPaginationEnabled ||
+          isDownloadListPaginationPinned() !== this.downloadPaginationPinned || downloadListPageSize() !== this.downloadPageSize;
         this.sortMode = nextSortMode;
         this.dragSortEnabled = nextDragSort;
-        this.downloadPaginationEnabled = nextPagination;
-        this.downloadPageSize = nextPageSize;
-        if (sortChanged) {
-          this.refreshDownloadRows();
-        } else if (pageConfigChanged) {
-          this.syncDownloadListSource(false);
-        }
+        if (sortChanged) this.refreshDownloadRows();
+        else if (pageConfigChanged) this.syncDownloadListSource(false);
       }).catch(() => {});
       ehSearchHistoryStore.load(context).then(() => {
         this.refreshSearchSuggestions();
@@ -1139,19 +1132,17 @@ export struct DownloadScene {
   }
 
   private globalDownloadIndex(localIndex: number): number {
-    return downloadPageStartOffset(this.downloadJumpPageIndex, this.downloadPageSize,
-      this.downloadPaginationEnabled) + localIndex;
+    return downloadPageStartOffset(this.downloadJumpPageIndex, this.downloadPageSize, this.downloadPaginationEnabled) + localIndex;
   }
 
   private syncDownloadListSource(resetPage: boolean = false): void {
-    const enabled = isDownloadListPaginationEnabled();
-    const pageSize = downloadListPageSize();
-    this.downloadPaginationEnabled = enabled;
-    this.downloadPageSize = pageSize;
-    const nextPage = resetPage ? 0 : clampDownloadPageIndex(this.downloadJumpPageIndex, this.visibleItems.length, pageSize);
+    this.downloadPaginationEnabled = isDownloadListPaginationEnabled();
+    this.downloadPaginationPinned = isDownloadListPaginationPinned();
+    this.downloadPageSize = downloadListPageSize();
+    const nextPage = resetPage ? 0 : clampDownloadPageIndex(this.downloadJumpPageIndex, this.visibleItems.length, this.downloadPageSize);
     this.downloadJumpPageIndex = nextPage;
     this.downloadJumpDraft = (nextPage + 1).toString();
-    const pageItems = sliceDownloadPage(this.visibleItems, nextPage, pageSize, enabled);
+    const pageItems = sliceDownloadPage(this.visibleItems, nextPage, this.downloadPageSize, this.downloadPaginationEnabled);
     this.downloadListSource.setItems(pageItems);
     this.prefetchDownloadThumbnailRange(0, Math.min(pageItems.length - 1, GALLERY_THUMBNAIL_CACHE_COUNT));
   }
@@ -1166,9 +1157,7 @@ export struct DownloadScene {
     this.downloadScrollOffset = 0;
     this.toolbarOffsetY = 0;
     this.syncToolbarOffsetState();
-    try {
-      this.downloadScroller.scrollTo({ xOffset: 0, yOffset: 0 });
-    } catch (_error) {}
+    try { this.downloadScroller.scrollTo({ xOffset: 0, yOffset: 0 }); } catch (_error) {}
     this.statusText = 'Page ' + (clamped + 1).toString() + '/' + total.toString();
   }
 
@@ -1181,14 +1170,11 @@ export struct DownloadScene {
     if (count <= 0 || localFirst < 0 || localLast < localFirst) return;
     const start = Math.max(0, localFirst - GALLERY_THUMBNAIL_PREFETCH_BEFORE);
     const end = Math.min(count - 1, localLast + GALLERY_THUMBNAIL_PREFETCH_AFTER);
-    for (let i = start; i <= end; i++) {
-      this.prefetchDownloadThumb(this.downloadListSource.getData(i));
-    }
+    for (let i = start; i <= end; i++) this.prefetchDownloadThumb(this.downloadListSource.getData(i));
   }
 
   private handleDownloadVisibleRange(localFirst: number, localLast: number): void {
-    const offset = downloadPageStartOffset(this.downloadJumpPageIndex, this.downloadPageSize,
-      this.downloadPaginationEnabled);
+    const offset = downloadPageStartOffset(this.downloadJumpPageIndex, this.downloadPageSize, this.downloadPaginationEnabled);
     this.setVisibleTranslationRange(offset + localFirst, offset + localLast);
     this.prefetchDownloadThumbnailRange(localFirst, localLast);
   }
@@ -1704,6 +1690,7 @@ export struct DownloadScene {
   }
 
   private async ensurePublicDownloadAccess(context: common.UIAbilityContext): Promise<boolean> {
+    await activatePersistedDownloadFolder(context);
     if (ehDownloadFileStore.canUseLocation(context, DOWNLOAD_LOCATION_DOWNLOADS)) {
       return true;
     }
@@ -2186,13 +2173,16 @@ export struct DownloadScene {
   @Builder
   private downloadListFooter() {
     if (this.downloadPaginationEnabled && this.downloadJumpTotalPages() > 1) {
-      DownloadPaginationFooter({
-        currentPage: this.downloadJumpPageIndex + 1,
-        totalPages: this.downloadJumpTotalPages(),
-        onPrev: () => { this.goToDownloadPage(this.downloadJumpPageIndex - 1); },
-        onNext: () => { this.goToDownloadPage(this.downloadJumpPageIndex + 1); },
-        onJump: () => { this.openDownloadJumpPanel(); }
-      })
+      if (this.downloadPaginationPinned) {
+        Row().width('100%').height(DOWNLOAD_PINNED_PAGINATION_BAR_CONTENT_HEIGHT + 36)
+      } else {
+        DownloadPaginationFooter({
+          currentPage: this.downloadJumpPageIndex + 1, totalPages: this.downloadJumpTotalPages(),
+          onPrev: () => { this.goToDownloadPage(this.downloadJumpPageIndex - 1); },
+          onNext: () => { this.goToDownloadPage(this.downloadJumpPageIndex + 1); },
+          onJump: () => { this.openDownloadJumpPanel(); }
+        })
+      }
     } else {
       this.downloadListEdgeSpacer()
     }
@@ -2640,6 +2630,19 @@ export struct DownloadScene {
             }
           })
         }
+      }
+
+      if (this.downloadPaginationEnabled && this.downloadPaginationPinned && this.downloadJumpTotalPages() > 1) {
+        Column() {
+          Blank()
+          DownloadPaginationFooter({
+            currentPage: this.downloadJumpPageIndex + 1, totalPages: this.downloadJumpTotalPages(), pinned: true,
+            onPrev: () => { this.goToDownloadPage(this.downloadJumpPageIndex - 1); },
+            onNext: () => { this.goToDownloadPage(this.downloadJumpPageIndex + 1); },
+            onJump: () => { this.openDownloadJumpPanel(); }
+          })
+        }
+        .width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent).zIndex(10)
       }
 
       if (this.statusHintVisible) {

@@ -1,4 +1,4 @@
-import { uiText } from '../shared/EhShared';
+import { BOTTOM_AVOID_HEIGHT_KEY, uiText } from '../shared/EhShared';
 import {
   themeFieldBackground,
   themeOnPrimaryText,
@@ -15,19 +15,81 @@ import {
   uiMaterialForegroundColor,
   uiRadius,
   uiSearchFieldHeight,
+  uiTitleBarBackgroundEffect,
+  uiTitleBarFadeHeight,
   uiTransparentButtonBackgroundEffect,
 } from '../shared/EhUiStyle';
 import { PopupScrim } from './PopupScrim';
+
+export const DOWNLOAD_PINNED_PAGINATION_BAR_CONTENT_HEIGHT: number = 60;
+
+@Component
+struct DownloadPaginationBottomBackdrop {
+  @Prop barBackdropHeight: number = 0;
+
+  private blurFadeStart(): number {
+    if (this.barBackdropHeight <= 0) {
+      return 0;
+    }
+    return Math.max(0, Math.min(1,
+      (this.barBackdropHeight - uiTitleBarFadeHeight()) / this.barBackdropHeight));
+  }
+
+  private blurFadeStop(fraction: number): number {
+    const start = this.blurFadeStart();
+    return start + (1 - start) * fraction;
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.BottomStart }) {
+      Stack({ alignContent: Alignment.BottomStart }) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundEffect(uiTitleBarBackgroundEffect())
+
+        Column()
+          .width('100%')
+          .height('100%')
+          .linearGradient({
+            angle: 0,
+            colors: [[Color.White, 0.0], [Color.White, this.blurFadeStart()],
+              ['rgba(255,255,255,0.72)', this.blurFadeStop(0.24)],
+              ['rgba(255,255,255,0.20)', this.blurFadeStop(0.64)],
+              [Color.Transparent, 1.0]]
+          })
+          .blendMode(BlendMode.DST_IN, BlendApplyType.OFFSCREEN)
+      }
+      .width('100%')
+      .height('100%')
+      .blendMode(BlendMode.SRC_OVER, BlendApplyType.OFFSCREEN)
+    }
+    .width('100%')
+    .height(this.barBackdropHeight)
+    .hitTestBehavior(HitTestMode.None)
+  }
+}
 
 @Component
 export struct DownloadPaginationFooter {
   @Prop currentPage: number = 1;
   @Prop totalPages: number = 1;
+  @Prop pinned: boolean = false;
+  @StorageProp(BOTTOM_AVOID_HEIGHT_KEY) bottomAvoidHeight: number = 0;
   onPrev: () => void = () => {};
   onNext: () => void = () => {};
   onJump: () => void = () => {};
 
-  build() {
+  private safeBottomPadding(): number {
+    return Math.max(12, this.bottomAvoidHeight);
+  }
+
+  private pinnedBackdropHeight(): number {
+    return DOWNLOAD_PINNED_PAGINATION_BAR_CONTENT_HEIGHT + this.safeBottomPadding() + uiTitleBarFadeHeight();
+  }
+
+  @Builder
+  private paginationControls() {
     Row({ space: 12 }) {
       Button(uiText('Previous'), { type: ButtonType.Normal, stateEffect: true })
         .height(36)
@@ -41,13 +103,17 @@ export struct DownloadPaginationFooter {
         .systemMaterial(uiButtonMaterial())
         .onClick(() => { this.onPrev(); })
 
-      Text(this.currentPage.toString() + ' / ' + Math.max(1, this.totalPages).toString())
+      Button(this.currentPage.toString() + ' / ' + Math.max(1, this.totalPages).toString(),
+        { type: ButtonType.Normal, stateEffect: true })
+        .height(36)
         .fontSize(13)
         .fontWeight(FontWeight.Medium)
-        .fontColor(themePrimaryText())
-        .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-        .borderRadius(uiRadius(16))
-        .backgroundColor(themeSurface())
+        .fontColor(uiMaterialForegroundColor(themePrimaryText()))
+        .backgroundColor(uiMaterialBackground(themeSurface()))
+        .borderRadius(uiRadius(18))
+        .padding({ left: 14, right: 14 })
+        .backgroundEffect(uiTransparentButtonBackgroundEffect())
+        .systemMaterial(uiButtonMaterial())
         .onClick(() => { this.onJump(); })
 
       Button(uiText('Next'), { type: ButtonType.Normal, stateEffect: true })
@@ -62,10 +128,34 @@ export struct DownloadPaginationFooter {
         .systemMaterial(uiButtonMaterial())
         .onClick(() => { this.onNext(); })
     }
-    .width('100%')
-    .padding({ top: 12, bottom: 20 })
     .justifyContent(FlexAlign.Center)
     .alignItems(VerticalAlign.Center)
+  }
+
+  build() {
+    if (this.pinned) {
+      Stack({ alignContent: Alignment.Bottom }) {
+        DownloadPaginationBottomBackdrop({ barBackdropHeight: this.pinnedBackdropHeight() })
+        Row() {
+          this.paginationControls()
+        }
+        .width('100%')
+        .padding({ top: 12, bottom: this.safeBottomPadding() })
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%')
+      .height(this.pinnedBackdropHeight())
+      .hitTestBehavior(HitTestMode.Transparent)
+    } else {
+      Row() {
+        this.paginationControls()
+      }
+      .width('100%')
+      .padding({ top: 12, bottom: 20 })
+      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
+    }
   }
 }
 

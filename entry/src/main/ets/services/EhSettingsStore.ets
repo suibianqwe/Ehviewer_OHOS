@@ -152,6 +152,7 @@ export function defaultSettingEntries(): SettingEntry[] {
     { key: 'preload_image', value: '5' },
     { key: 'download_list_pagination', value: 'On' },
     { key: 'download_list_page_size', value: '50' },
+    { key: 'download_list_pagination_pinned', value: 'Off' },
     { key: 'image_size', value: 'Auto' },
     { key: 'download_origin_image', value: 'Off' },
     { key: 'download_timeout', value: '30s' },
