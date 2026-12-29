@@ -332,9 +332,13 @@ export function createDetailFromGallery(gallery: GalleryInfo): GalleryDetail {
   detail.simpleTags = cloneStringArray(gallery.simpleTags);
   detail.tagList = cloneStringArray(gallery.tagList);
   detail.detailLanguage = gallery.detailLanguage;
+  detail.detailSize = galleryDetailSize(gallery);
   detail.detailTags = gallery.detailTags === undefined ? undefined : cloneGalleryTagGroups(gallery.detailTags);
   if (gallery.detailLanguage !== undefined && gallery.detailLanguage.length > 0) {
     detail.language = gallery.detailLanguage;
+  }
+  if (detail.detailSize !== undefined && detail.detailSize.length > 0) {
+    detail.size = detail.detailSize;
   }
   if (gallery.detailTags !== undefined && gallery.detailTags.length > 0) {
     detail.tags = cloneGalleryTagGroups(gallery.detailTags);
@@ -530,6 +534,17 @@ function galleryDetailTags(gallery: GalleryInfo): GalleryTagGroup[] | undefined 
   return cloneOptionalGalleryTagGroups(gallery.detailTags);
 }
 
+function galleryDetailSize(gallery: GalleryInfo): string | undefined {
+  const detail = gallery as GalleryDetail;
+  if (detail.size !== undefined && detail.size.length > 0) {
+    return detail.size;
+  }
+  if (gallery.detailSize !== undefined && gallery.detailSize.length > 0) {
+    return gallery.detailSize;
+  }
+  return undefined;
+}
+
 export function cloneGalleryInfo(gallery: GalleryInfo): GalleryInfo {
   const language = gallerySimpleLanguage(gallery);
   return {
@@ -553,6 +568,7 @@ export function cloneGalleryInfo(gallery: GalleryInfo): GalleryInfo {
     tagList: cloneStringArray(gallery.tagList),
     detailTags: galleryDetailTags(gallery),
     detailLanguage: galleryDetailLanguage(gallery),
+    detailSize: galleryDetailSize(gallery),
     historyTime: gallery.historyTime
   };
 }
@@ -672,6 +688,7 @@ export function cloneGalleryDetail(detail: GalleryDetail): GalleryDetail {
     tagList: base.tagList,
     detailTags: cloneGalleryTagGroups(detail.tags),
     detailLanguage: detail.language,
+    detailSize: detail.size.length > 0 ? detail.size : detail.detailSize,
     apiUid: detail.apiUid,
     apiKey: detail.apiKey,
     tags: cloneGalleryTagGroups(detail.tags),

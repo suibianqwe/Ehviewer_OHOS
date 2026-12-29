@@ -203,5 +203,14 @@ function mergeGalleryMetadata(primary: GalleryInfo, fallback: GalleryInfo): Gall
     fallback.detailLanguage !== undefined) {
     merged.detailLanguage = fallback.detailLanguage;
   }
+  if ((merged.size === undefined || merged.size.length === 0) &&
+    (merged.detailSize === undefined || merged.detailSize.length === 0)) {
+    const fallbackSize = (fallback as GalleryDetail).size !== undefined && (fallback as GalleryDetail).size.length > 0 ?
+      (fallback as GalleryDetail).size : fallback.detailSize;
+    if (fallbackSize !== undefined && fallbackSize.length > 0) {
+      merged.detailSize = fallbackSize;
+      merged.size = fallbackSize;
+    }
+  }
   return merged;
 }
