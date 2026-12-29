@@ -79,10 +79,15 @@ function store() {
   const deleted = [];
   const names = ['findIndex', 'contains', 'getItem', 'getGalleryIds', 'getUpdatingGalleryIds', 'getSyncItems', 'getManualOrder', 'getManualOrderBackup', 'manualOrderRevision',
     'mergeManualOrderBackup', 'commitVisibleManualOrder', 'queueGalleryUpdate', 'completeGalleryUpdate', 'restoreGalleryUpdate', 'updateGallery'];
-  const model = Function('cloneDownloadInfo', 'galleryToDownloadInfo', 'completeDownloadManualOrder',
+  const preserveDownloadDetailMetadata = Function('cloneGalleryTagGroups',
+    fn(source, 'preserveDownloadDetailMetadata') + ';return preserveDownloadDetailMetadata;')(
+      groups => groups ? groups.map(g => ({ ...g, tags: [...g.tags] })) : undefined);
+  const model = Function('cloneDownloadInfo', 'galleryToDownloadInfo', 'preserveDownloadDetailMetadata',
+    'completeDownloadManualOrder',
     'normalizeDownloadOrderBackup', 'newerDownloadOrder', 'DownloadState', 'syncTombstoneStore', 'SYNC_SECTION_DOWNLOADS',
     'return {' + names.map(n => method(source, n)).join(',') + '};')(
-      x => ({ ...x }), (gallery, label) => ({ ...gallery, label, state: 'none' }), manual.completeDownloadManualOrder,
+      x => ({ ...x }), (gallery, label) => ({ ...gallery, label, state: 'none' }), preserveDownloadDetailMetadata,
+      manual.completeDownloadManualOrder,
       manual.normalizeDownloadOrderBackup, manual.newerDownloadOrder,
       { Finish: 'finish', Wait: 'wait', Downloading: 'downloading' },
       { recordDeletion(...args) { deleted.push(args); } }, 'downloads');
@@ -131,8 +136,12 @@ test('gallery replacement retains the old copy until completion and carries labe
   assert.equal(queued.label, 'Books'); assert.equal(queued.time, 123); assert.equal(queued.updateSourceGid, 1);
   assert.equal(a.getItem(1).state, 'finish');
   assert.equal(a.completeGalleryUpdate(2), null);
+  a.items.find(i => i.gid === 2).detailSize = '42.5 MiB';
+  a.items.find(i => i.gid === 2).detailTags = [{ groupName: 'language', tags: ['chinese'] }];
   a.updateGallery({ gid: 2, token: 'bbb', pages: 4 });
   assert.equal(a.getItem(2).updateSourceGid, 1, 'detail refresh cannot erase the durable update task');
+  assert.equal(a.getItem(2).detailSize, '42.5 MiB', 'updateGallery preserves cached detailSize');
+  assert.deepEqual(a.getItem(2).detailTags, [{ groupName: 'language', tags: ['chinese'] }], 'updateGallery preserves cached detailTags');
   a.items.find(i => i.gid === 2).state = 'failed';
   assert.equal(a.completeGalleryUpdate(2), null);
   assert.ok(a.getItem(1));

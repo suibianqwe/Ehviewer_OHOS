@@ -19,6 +19,7 @@ export interface GalleryInfo {
   tagList?: string[];
   detailTags?: GalleryTagGroup[];
   detailLanguage?: string;
+  detailSize?: string;
   historyTime?: number;
 }
 

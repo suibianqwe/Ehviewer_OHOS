@@ -15,8 +15,10 @@ import {
   cloneGalleryInfo,
   cloneGalleryPreviews,
   createEmptyPage,
+  downloadSizeText,
   downloadStateLabel,
   getAbilityContext,
+  persistDownloadedGalleryThumbQuietly,
   saveDownloadsQuietly,
 } from '../shared/EhShared';
 import {
@@ -30,6 +32,9 @@ import {
 import {
   ehDownloadManager,
 } from './EhDownloadManager';
+import {
+  ehDownloadFileStore,
+} from './EhDownloadFileStore';
 import {
   DownloadInfo,
   DownloadState,
@@ -117,7 +122,47 @@ export function createGalleryDetailLinkFromUrl(url: string, site: GallerySite, r
 }
 
 export function initialDetailForLink(link: GalleryDetailLink): GalleryDetail {
-  return createDetailFromGallery(link.seed);
+  const detail = createDetailFromGallery(link.seed);
+  const download = findDetailDownloadItem(link.gid);
+  if (download !== null) {
+    applyLocalMetadataFallback(detail, download, download.fileSize);
+  }
+  return detail;
+}
+
+export function applyLocalMetadataFallback(detail: GalleryDetail, source: GalleryInfo,
+  localFileBytes: number = -1): boolean {
+  let changed = false;
+  if ((detail.thumb === undefined || detail.thumb.length === 0) &&
+    source.thumb !== undefined && source.thumb.length > 0) {
+    detail.thumb = source.thumb;
+    changed = true;
+  }
+  if (detail.language.length === 0 && source.detailLanguage !== undefined && source.detailLanguage.length > 0) {
+    detail.language = source.detailLanguage;
+    detail.detailLanguage = source.detailLanguage;
+    changed = true;
+  }
+  if (detail.tags.length === 0 && source.detailTags !== undefined && source.detailTags.length > 0) {
+    const seeded = createDetailFromGallery(source);
+    detail.tags = seeded.tags;
+    detail.detailTags = seeded.detailTags;
+    changed = true;
+  }
+  if (detail.size.length === 0) {
+    const sourceDetail = source as GalleryDetail;
+    const savedSize = sourceDetail.size !== undefined && sourceDetail.size.length > 0 ? sourceDetail.size :
+      (source.detailSize !== undefined && source.detailSize.length > 0 ? source.detailSize : '');
+    if (savedSize.length > 0) {
+      detail.size = savedSize;
+      detail.detailSize = savedSize;
+      changed = true;
+    } else if (localFileBytes > 0) {
+      detail.size = downloadSizeText(localFileBytes);
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 export async function loadGalleryDetailModule(client: EhHttpClient,
@@ -401,11 +446,17 @@ export function toggleDetailDownloadTask(gallery: GalleryInfo, label: string = '
 }
 
 export function refreshDetailDownloadItem(detail: GalleryDetail): void {
-  if (findDetailDownloadItem(detail.gid) === null) {
+  const item = findDetailDownloadItem(detail.gid);
+  if (item === null) {
     return;
   }
   ehDownloadStore.updateGallery(detail);
   saveDownloadsQuietly();
+  const context = getAbilityContext();
+  if (context !== undefined) {
+    ehDownloadFileStore.refreshGalleryMetadataAsync(context, detail, item.archiveUri).catch(() => {});
+    persistDownloadedGalleryThumbQuietly(context, detail, item.archiveUri);
+  }
 }
 
 export function createDownloadReaderSessionState(item: DownloadInfo, requestedIndex: number, site: GallerySite,

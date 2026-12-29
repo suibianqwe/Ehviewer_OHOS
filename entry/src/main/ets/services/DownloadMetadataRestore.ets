@@ -7,6 +7,7 @@ import { EhHttpClient, GalleryDetailLoadResult } from './EhHttpClient';
 import { EhUrl } from './EhUrl';
 import { ehCookieStore } from './EhCookieStore';
 import { gallerySiteCandidates } from './EhUrl';
+import { persistDownloadedGalleryThumbQuietly } from '../shared/EhShared';
 
 export interface DownloadMetadataRestoreResult {
   rebuilt: number;
@@ -37,6 +38,7 @@ export async function rebuildRestoredDownloadMetadata(context: common.UIAbilityC
 
     try {
       ehDownloadFileStore.rewriteGalleryMetadataForDirectory(restored[i].directory, gallery);
+      persistDownloadedGalleryThumbQuietly(context, gallery, restored[i].directory);
       restored[i].gallery = gallery;
       result.rebuilt++;
     } catch (error) {
@@ -202,6 +204,15 @@ function mergeGalleryMetadata(primary: GalleryInfo, fallback: GalleryInfo): Gall
   if ((merged.detailLanguage === undefined || merged.detailLanguage.length === 0) &&
     fallback.detailLanguage !== undefined) {
     merged.detailLanguage = fallback.detailLanguage;
+  }
+  if ((merged.size === undefined || merged.size.length === 0) &&
+    (merged.detailSize === undefined || merged.detailSize.length === 0)) {
+    const fallbackSize = (fallback as GalleryDetail).size !== undefined && (fallback as GalleryDetail).size.length > 0 ?
+      (fallback as GalleryDetail).size : fallback.detailSize;
+    if (fallbackSize !== undefined && fallbackSize.length > 0) {
+      merged.detailSize = fallbackSize;
+      merged.size = fallbackSize;
+    }
   }
   return merged;
 }

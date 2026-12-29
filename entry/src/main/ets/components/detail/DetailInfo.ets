@@ -30,6 +30,7 @@ export struct DetailInfoBlock {
   @Prop detail: GalleryDetail = createEmptyDetail();
   @Prop requestUrl: string = '';
   @Prop isDetailLoaded: boolean = false;
+  @Prop detailLoadFailed: boolean = false;
   onMoreInfo: () => void = () => {};
 
   private pagesText(): string {
@@ -40,10 +41,20 @@ export struct DetailInfoBlock {
   }
 
   private favoriteText(): string {
-    if (!this.isDetailLoaded) {
-      return uiText('Loading...');
+    if (this.isDetailLoaded) {
+      return uiText(this.detail.favoriteCount.toString() + ' favored');
     }
-    return uiText(this.detail.favoriteCount.toString() + ' favored');
+    return this.detailLoadFailed ? '-' : uiText('Loading...');
+  }
+
+  private sizeText(): string {
+    if (this.detail.size.length > 0) {
+      return this.detail.size;
+    }
+    if (this.isDetailLoaded || this.detailLoadFailed) {
+      return '-';
+    }
+    return uiText('Loading...');
   }
 
   private languageText(): string {
@@ -62,7 +73,7 @@ export struct DetailInfoBlock {
         DetailSummaryCell({ value: this.languageText(), textAlignValue: TextAlign.Start })
         DetailSummaryCell({ value: this.pagesText(), textAlignValue: TextAlign.Center })
         DetailSummaryCell({
-          value: this.isDetailLoaded ? (this.detail.size.length > 0 ? this.detail.size : '-') : uiText('Loading...'),
+          value: this.sizeText(),
           textAlignValue: TextAlign.End
         })
       }

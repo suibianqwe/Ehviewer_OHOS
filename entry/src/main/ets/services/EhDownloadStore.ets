@@ -89,6 +89,7 @@ interface StoredDownloadInfo {
   tagList?: string[];
   detailTags?: StoredGalleryTagGroup[];
   detailLanguage?: string;
+  detailSize?: string;
   state?: string;
   legacy?: number;
   time?: number;
@@ -284,18 +285,20 @@ export class EhDownloadStore {
 
     const index = this.findIndex(gallery.gid);
     if (index >= 0) {
-      const updated = galleryToDownloadInfo(gallery, this.items[index].label);
-      updated.state = this.items[index].state;
-      updated.updateSourceGid = this.items[index].updateSourceGid;
-      updated.legacy = this.items[index].legacy;
-      updated.time = time > 0 ? time : this.items[index].time;
-      updated.archiveUri = this.items[index].archiveUri;
-      updated.speed = this.items[index].speed;
-      updated.remaining = this.items[index].remaining;
-      updated.finished = this.items[index].finished;
-      updated.downloaded = this.items[index].downloaded;
-      updated.total = this.items[index].total;
-      updated.fileSize = this.items[index].fileSize;
+      const previous = this.items[index];
+      const updated = galleryToDownloadInfo(gallery, previous.label);
+      preserveDownloadDetailMetadata(updated, previous);
+      updated.state = previous.state;
+      updated.updateSourceGid = previous.updateSourceGid;
+      updated.legacy = previous.legacy;
+      updated.time = time > 0 ? time : previous.time;
+      updated.archiveUri = previous.archiveUri;
+      updated.speed = previous.speed;
+      updated.remaining = previous.remaining;
+      updated.finished = previous.finished;
+      updated.downloaded = previous.downloaded;
+      updated.total = previous.total;
+      updated.fileSize = previous.fileSize;
       this.items[index] = updated;
       this.notifyChanged();
       return cloneDownloadInfo(updated);
@@ -426,6 +429,7 @@ export class EhDownloadStore {
     }
     const previous = this.items[index];
     const updated = galleryToDownloadInfo(gallery, previous.label);
+    preserveDownloadDetailMetadata(updated, previous);
     updated.state = previous.state;
     updated.updateSourceGid = previous.updateSourceGid;
     updated.legacy = previous.legacy;
@@ -879,6 +883,7 @@ function delay(milliseconds: number): Promise<void> {
 function galleryToDownloadInfo(gallery: GalleryInfo, label: string): DownloadInfo {
   const tags = galleryDetailTags(gallery);
   const language = galleryDetailLanguage(gallery);
+  const size = galleryDetailSize(gallery);
   return {
     gid: gallery.gid,
     token: gallery.token,
@@ -900,6 +905,7 @@ function galleryToDownloadInfo(gallery: GalleryInfo, label: string): DownloadInf
     tagList: gallery.tagList,
     detailTags: cloneGalleryTagGroups(tags),
     detailLanguage: language,
+    detailSize: size,
     state: DownloadState.None,
     legacy: 0,
     time: Date.now(),
@@ -938,6 +944,7 @@ function storedToDownloadInfo(item: StoredDownloadInfo): DownloadInfo {
     tagList: item.tagList,
     detailTags: storedToGalleryTagGroups(item.detailTags),
     detailLanguage: item.detailLanguage,
+    detailSize: typeof item.detailSize === 'string' && item.detailSize.length > 0 ? item.detailSize : undefined,
     state: normalizeDownloadState(item.state),
     legacy: typeof item.legacy === 'number' ? item.legacy : 0,
     time: typeof item.time === 'number' ? item.time : Date.now(),
@@ -986,6 +993,7 @@ function cloneDownloadInfos(items: DownloadInfo[]): DownloadInfo[] {
 function cloneDownloadInfo(item: DownloadInfo): DownloadInfo {
   const tags = galleryDetailTags(item);
   const language = galleryDetailLanguage(item);
+  const size = galleryDetailSize(item);
   return {
     updateSourceGid: item.updateSourceGid,
     gid: item.gid,
@@ -1008,6 +1016,7 @@ function cloneDownloadInfo(item: DownloadInfo): DownloadInfo {
     tagList: item.tagList,
     detailTags: cloneGalleryTagGroups(tags),
     detailLanguage: language,
+    detailSize: size,
     state: item.state,
     legacy: item.legacy,
     time: item.time,
@@ -1036,6 +1045,40 @@ function galleryDetailLanguage(item: GalleryInfo): string | undefined {
     return detail.language;
   }
   return item.detailLanguage;
+}
+
+function galleryDetailSize(item: GalleryInfo): string | undefined {
+  const detail = item as GalleryDetail;
+  if (detail.size !== undefined && detail.size.length > 0) {
+    return detail.size;
+  }
+  if (item.detailSize !== undefined && item.detailSize.length > 0) {
+    return item.detailSize;
+  }
+  return undefined;
+}
+
+function preserveDownloadDetailMetadata(target: DownloadInfo, previous: DownloadInfo): void {
+  if ((target.titleJpn === undefined || target.titleJpn.length === 0) &&
+    previous.titleJpn !== undefined && previous.titleJpn.length > 0) {
+    target.titleJpn = previous.titleJpn;
+  }
+  if ((target.thumb === undefined || target.thumb.length === 0) &&
+    previous.thumb !== undefined && previous.thumb.length > 0) {
+    target.thumb = previous.thumb;
+  }
+  if ((target.detailTags === undefined || target.detailTags.length === 0) &&
+    previous.detailTags !== undefined && previous.detailTags.length > 0) {
+    target.detailTags = cloneGalleryTagGroups(previous.detailTags);
+  }
+  if ((target.detailLanguage === undefined || target.detailLanguage.length === 0) &&
+    previous.detailLanguage !== undefined && previous.detailLanguage.length > 0) {
+    target.detailLanguage = previous.detailLanguage;
+  }
+  if ((target.detailSize === undefined || target.detailSize.length === 0) &&
+    previous.detailSize !== undefined && previous.detailSize.length > 0) {
+    target.detailSize = previous.detailSize;
+  }
 }
 
 function storedToGalleryTagGroups(groups: StoredGalleryTagGroup[] | undefined): GalleryTagGroup[] | undefined {

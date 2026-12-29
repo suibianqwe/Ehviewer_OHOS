@@ -410,6 +410,7 @@ export struct GalleryListRow {
         // eslint-disable-next-line @performance/hp-arkui-replace-nested-reusable-component-by-builder
         GalleryThumb({
           url: this.gallery.thumb === undefined ? '' : this.gallery.thumb,
+          galleryGid: this.gallery.gid,
           widthValue: this.cardThumbWidth(),
           heightValue: this.detailAreaHeight(),
           imageDraggable: !this.dragSortEnabled,
@@ -562,6 +563,7 @@ export struct GalleryTagChip {
 @Component
 export struct GalleryThumb {
   @Prop @Watch('onUrlChange') url: string = '';
+  @Prop @Watch('onUrlChange') galleryGid: number = 0;
   @Prop imageDraggable: boolean = true;
   widthValue: number = 86;
   heightValue: number = 118;
@@ -571,6 +573,7 @@ export struct GalleryThumb {
   @State thumbnailSource: string | image.PixelMap = '';
   @State loadFailed: boolean = false;
   private cachedUrl: string = '';
+  private cachedGid: number = 0;
   private imageRetryCount: number = 0;
   private thumbnailLease: GalleryThumbnailLease | null = null;
   private thumbnailRequest: number = 0;
@@ -607,22 +610,24 @@ export struct GalleryThumb {
   }
 
   private cacheThumb(): void {
-    if (this.cachedUrl === this.url && this.thumbnailLease !== null) {
+    const gid = this.galleryGid > 0 ? this.galleryGid : 0;
+    if (this.cachedUrl === this.url && this.cachedGid === gid && this.thumbnailLease !== null) {
       return;
     }
-    const urlChanged = this.cachedUrl !== this.url;
+    const urlChanged = this.cachedUrl !== this.url || this.cachedGid !== gid;
     this.releaseThumbnail();
     this.cachedUrl = this.url;
+    this.cachedGid = gid;
     if (urlChanged) {
       this.imageRetryCount = 0;
     }
     const url = this.url;
-    this.loadFailed = url.length === 0;
+    this.loadFailed = url.length === 0 && gid <= 0;
     if (this.loadFailed) {
       return;
     }
     const request = this.thumbnailRequest;
-    const lease = acquireThumbnailImage(url);
+    const lease = acquireThumbnailImage(url, gid);
     this.thumbnailLease = lease;
     if (lease.ready !== null) {
       // A warmed cover can appear immediately, without a file decode or the old
@@ -673,7 +678,7 @@ export struct GalleryThumb {
       if (this.thumbnailLease !== null) {
         this.thumbnailLease.invalidate();
       }
-      if (this.imageRetryCount < 2 && this.url.length > 0) {
+      if (this.imageRetryCount < 2 && (this.url.length > 0 || this.galleryGid > 0)) {
         this.imageRetryCount++;
         this.releaseThumbnail();
         this.cacheThumb();
@@ -701,7 +706,7 @@ export struct GalleryThumb {
       this.showSiteMismatchHint();
       return;
     }
-    if (this.url.length > 0) {
+    if (this.url.length > 0 || this.galleryGid > 0) {
       this.imageRetryCount = 0;
       if (this.thumbnailLease !== null) {
         this.thumbnailLease.invalidate();
@@ -874,6 +879,7 @@ export struct GalleryThumbCard {
           // eslint-disable-next-line @performance/hp-arkui-replace-nested-reusable-component-by-builder
           GalleryThumb({
             url: this.gallery.thumb === undefined ? '' : this.gallery.thumb,
+            galleryGid: this.gallery.gid,
             widthValue: 0,
             heightValue: 0,
             imageDraggable: !this.dragSortEnabled,

@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { util } from '@kit.ArkTS';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { GalleryDetail, GalleryInfo, GalleryPage, GalleryPreview, GalleryTagGroup } from '../model/GalleryModels';
@@ -31,6 +32,8 @@ interface GalleryMetadata {
   detailTags?: GalleryTagGroup[];
   detailLanguage?: string;
   language?: string;
+  detailSize?: string;
+  size?: string;
   previewSet?: GalleryPreview[];
   readerTranslations?: ReaderPageTranslation[];
 }
@@ -115,8 +118,18 @@ export const DOWNLOAD_LOCATION_DOWNLOADS: string = 'Downloads';
 const SUPPORTED_IMAGE_EXTENSIONS: string[] = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
 const ANDROID_SPIDER_INFO_FILENAME: string = '.ehviewer';
 const OHOS_METADATA_FILENAME: string = '.ehviewer.json';
+export const GALLERY_THUMBNAIL_FILENAME: string = '.thumb';
+const GID_DIRECTORY_CACHE_TTL_MS: number = 30000;
+let atomicTempFileSequence: number = 0;
 
 export class EhDownloadFileStore {
+  private gidDirectoryCache: Map<number, string> = new Map();
+  private gidDirectoryCacheRoot: string = '';
+  private gidDirectoryCacheTime: number = 0;
+  private gidDirectoryCacheGeneration: number = 0;
+  private gidDirectoryScanPromise: Promise<void> | null = null;
+  private inFlightThumbSaves: Set<string> = new Set();
+  private metadataWriteChains: Map<string, Promise<void>> = new Map();
   appDownloadRoot(context: common.UIAbilityContext): string {
     return context.filesDir + '/downloads';
   }
@@ -157,6 +170,7 @@ export class EhDownloadFileStore {
     const normalized = normalizePublicDownloadRoot(root);
     if (normalized.length > 0) {
       ehSettingsStore.setValue('download_public_root_path', normalized);
+      this.invalidateDirectoryCache();
     }
   }
 
@@ -337,6 +351,7 @@ export class EhDownloadFileStore {
     ensureDirectory(directory);
     normalizeKnownGalleryImageNames(directory);
     this.rewriteGalleryMetadataByDirectory(directory, detail);
+    this.recordDirectoryCacheEntry(detail.gid, directory);
     return directory;
   }
 
@@ -346,6 +361,7 @@ export class EhDownloadFileStore {
     const directory = this.galleryDirectory(context, detail);
     ensureDirectory(directory);
     this.rewriteGalleryMetadataByDirectory(directory, detail);
+    this.recordDirectoryCacheEntry(detail.gid, directory);
     return directory;
   }
 
@@ -355,16 +371,216 @@ export class EhDownloadFileStore {
 
   rewriteGalleryMetadataForDirectory(directory: string, gallery: GalleryInfo): void {
     const previous = readMetadata(directory + '/' + OHOS_METADATA_FILENAME);
-    const metadata = createMetadata(gallery, previous === null ? undefined : previous.readerTranslations);
-    if (metadata.pages <= 0 && previous !== null) metadata.pages = previous.pages;
-    if (metadata.previewPages <= 0 && previous !== null) metadata.previewPages = previous.previewPages;
-    const previews = new Map<number, GalleryPreview>();
-    for (const preview of (previous?.previewSet ?? []).concat(metadata.previewSet ?? [])) {
-      if (metadata.pages <= 0 || preview.index < metadata.pages) previews.set(preview.index, preview);
-    }
-    metadata.previewSet = Array.from(previews.values()).sort((a: GalleryPreview, b: GalleryPreview) => a.index - b.index);
+    const metadata = buildMergedMetadata(gallery, previous);
     writeTextFile(directory + '/' + OHOS_METADATA_FILENAME, JSON.stringify(metadata));
     writeTextFile(directory + '/' + ANDROID_SPIDER_INFO_FILENAME, createAndroidSpiderInfoFromMetadata(metadata));
+  }
+
+  async readGalleryMetadataAsync(context: common.UIAbilityContext, gallery: GalleryInfo,
+    archiveUri: string = ''): Promise<GalleryInfo | null> {
+    const directory = await this.resolveDownloadedGalleryDirectoryAsync(context, gallery, archiveUri);
+    if (directory.length === 0) {
+      return null;
+    }
+    try {
+      const metadata = parseMetadata(await fs.readText(directory + '/' + OHOS_METADATA_FILENAME));
+      return metadata === null ? null : metadataToGallery(metadata);
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  async refreshGalleryMetadataAsync(context: common.UIAbilityContext, gallery: GalleryInfo,
+    archiveUri: string = ''): Promise<boolean> {
+    const directory = await this.resolveDownloadedGalleryDirectoryAsync(context, gallery, archiveUri);
+    if (directory.length === 0) {
+      return false;
+    }
+    return await this.runSerializedMetadataWrite(directory, async (): Promise<boolean> => {
+      let previous: GalleryMetadata | null = null;
+      try {
+        previous = parseMetadata(await fs.readText(directory + '/' + OHOS_METADATA_FILENAME));
+      } catch (_error) {
+      }
+      const metadata = buildMergedMetadata(gallery, previous);
+      try {
+        await writeTextFileAtomicAsync(directory + '/' + OHOS_METADATA_FILENAME, JSON.stringify(metadata));
+        await writeTextFileAtomicAsync(directory + '/' + ANDROID_SPIDER_INFO_FILENAME,
+          createAndroidSpiderInfoFromMetadata(metadata));
+        return true;
+      } catch (_error) {
+        return false;
+      }
+    });
+  }
+
+  private async runSerializedMetadataWrite<T>(directory: string, task: () => Promise<T>): Promise<T> {
+    const key = normalizePath(directory);
+    const previous = this.metadataWriteChains.get(key) ?? Promise.resolve();
+    let releaseLock: () => void = () => {};
+    const current = new Promise<void>((resolve: () => void) => {
+      releaseLock = resolve;
+    });
+    const chained = previous.then(() => current);
+    this.metadataWriteChains.set(key, chained);
+    await previous;
+    try {
+      return await task();
+    } finally {
+      releaseLock();
+      if (this.metadataWriteChains.get(key) === chained) {
+        this.metadataWriteChains.delete(key);
+      }
+    }
+  }
+
+  async findGalleryThumbnailAsync(context: common.UIAbilityContext, gallery: GalleryInfo,
+    downloadDirectory: string = ''): Promise<string> {
+    const directory = downloadDirectory.length > 0 && await isDirectoryAsync(downloadDirectory) ?
+      normalizePath(downloadDirectory) : await this.resolveDownloadedGalleryDirectoryAsync(context, gallery);
+    if (directory.length === 0) {
+      return '';
+    }
+    const thumbPath = directory + '/' + GALLERY_THUMBNAIL_FILENAME;
+    return await isUsableFileAsync(thumbPath) ? thumbPath : '';
+  }
+
+  async saveGalleryThumbnailAsync(context: common.UIAbilityContext, gallery: GalleryInfo, sourcePath: string,
+    downloadDirectory: string = '', overwrite: boolean = false): Promise<string> {
+    if (sourcePath.length === 0 || !await isUsableFileAsync(sourcePath)) {
+      return '';
+    }
+    const directory = downloadDirectory.length > 0 && await isDirectoryAsync(downloadDirectory) ?
+      normalizePath(downloadDirectory) : await this.resolveDownloadedGalleryDirectoryAsync(context, gallery);
+    if (directory.length === 0) {
+      return '';
+    }
+    const target = directory + '/' + GALLERY_THUMBNAIL_FILENAME;
+    if (!overwrite && await isUsableFileAsync(target)) {
+      return target;
+    }
+    if (this.inFlightThumbSaves.has(target)) {
+      return '';
+    }
+    this.inFlightThumbSaves.add(target);
+    atomicTempFileSequence++;
+    const temporary = target + '.tmp.' + Date.now().toString() + '.' + atomicTempFileSequence.toString();
+    try {
+      await fs.copyFile(sourcePath, temporary);
+      if (!await isUsableFileAsync(temporary)) {
+        await fs.unlink(temporary).catch(() => {});
+        return '';
+      }
+      await fs.rename(temporary, target);
+      return await isUsableFileAsync(target) ? target : '';
+    } catch (_error) {
+      await fs.unlink(temporary).catch(() => {});
+      return '';
+    } finally {
+      this.inFlightThumbSaves.delete(target);
+    }
+  }
+
+  async resolveDownloadedGalleryDirectoryAsync(context: common.UIAbilityContext, gallery: GalleryInfo,
+    archiveUriOverride: string = ''): Promise<string> {
+    const archiveUri = archiveUriOverride.length > 0 ? archiveUriOverride : galleryArchiveUri(gallery);
+    if (archiveUri.length > 0 && await isDirectoryAsync(archiveUri)) {
+      const normalized = normalizePath(archiveUri);
+      this.recordDirectoryCacheEntry(gallery.gid, normalized);
+      return normalized;
+    }
+    let root = '';
+    try {
+      root = normalizePath(this.downloadRoot(context));
+    } catch (_error) {
+      return '';
+    }
+    const expected = normalizePath(root + '/' + sanitizePathSegment(gallery.gid.toString() + '-' + gallery.title));
+    if (await isDirectoryAsync(expected)) {
+      this.recordDirectoryCacheEntry(gallery.gid, expected);
+      return expected;
+    }
+    if (gallery.gid <= 0) {
+      return '';
+    }
+    if (this.gidDirectoryCacheRoot === root && Date.now() - this.gidDirectoryCacheTime < GID_DIRECTORY_CACHE_TTL_MS) {
+      const cached = this.gidDirectoryCache.get(gallery.gid);
+      if (cached !== undefined && await isDirectoryAsync(cached)) {
+        return cached;
+      }
+      if (cached === undefined) {
+        return '';
+      }
+    }
+    await this.refreshDirectoryCacheAsync(root);
+    const found = this.gidDirectoryCache.get(gallery.gid);
+    return found !== undefined && await isDirectoryAsync(found) ? found : '';
+  }
+
+  private invalidateDirectoryCache(): void {
+    this.gidDirectoryCacheGeneration++;
+    this.gidDirectoryCache.clear();
+    this.gidDirectoryCacheRoot = '';
+    this.gidDirectoryCacheTime = 0;
+    this.gidDirectoryScanPromise = null;
+  }
+
+  private recordDirectoryCacheEntry(gid: number, directory: string): void {
+    if (gid > 0 && directory.length > 0) {
+      this.gidDirectoryCache.set(gid, normalizePath(directory));
+    }
+  }
+
+  private refreshDirectoryCacheAsync(root: string): Promise<void> {
+    if (this.gidDirectoryScanPromise !== null && this.gidDirectoryCacheRoot === root) {
+      return this.gidDirectoryScanPromise;
+    }
+    this.gidDirectoryCacheRoot = root;
+    const generation = this.gidDirectoryCacheGeneration;
+    const scan: Promise<void> = this.scanDirectoryCacheNowAsync(root, generation);
+    this.gidDirectoryScanPromise = scan;
+    return scan.finally(() => {
+      if (this.gidDirectoryScanPromise === scan) {
+        this.gidDirectoryScanPromise = null;
+      }
+    });
+  }
+
+  private async scanDirectoryCacheNowAsync(root: string, generation: number): Promise<void> {
+    const next: Map<number, string> = new Map();
+    try {
+      const names = await fs.listFile(root);
+      for (let i = 0; i < names.length; i++) {
+        const name = names[i];
+        const dash = name.indexOf('-');
+        if (dash <= 0) {
+          continue;
+        }
+        const prefix = name.substring(0, dash);
+        if (!/^\d+$/.test(prefix)) {
+          continue;
+        }
+        const gid = Number.parseInt(prefix, 10);
+        if (!Number.isSafeInteger(gid) || gid <= 0) {
+          continue;
+        }
+        const fullPath = root + '/' + name;
+        if (!await isDirectoryAsync(fullPath)) {
+          continue;
+        }
+        const existing = next.get(gid);
+        if (existing === undefined || fullPath.length > existing.length) {
+          next.set(gid, fullPath);
+        }
+      }
+    } catch (_error) {
+    }
+    if (this.gidDirectoryCacheGeneration !== generation || this.gidDirectoryCacheRoot !== root) {
+      return;
+    }
+    this.gidDirectoryCache = next;
+    this.gidDirectoryCacheRoot = root;
+    this.gidDirectoryCacheTime = Date.now();
   }
 
   async savedGalleryPreviews(directory: string, gid: number): Promise<GalleryPreview[]> {
@@ -612,11 +828,13 @@ export class EhDownloadFileStore {
   }
 
   removeGalleryDirectory(context: common.UIAbilityContext, gallery: GalleryInfo): DownloadDirectoryScanResult {
+    this.gidDirectoryCache.delete(gallery.gid);
     return removeDirectoryTree(this.downloadedGalleryDirectory(context, gallery));
   }
 
   async removeGalleryDirectoryAsync(context: common.UIAbilityContext,
     gallery: GalleryInfo): Promise<DownloadDirectoryScanResult> {
+    this.gidDirectoryCache.delete(gallery.gid);
     const directory = this.downloadedGalleryDirectory(context, gallery);
     if (!await fs.access(directory)) {
       return { directories: 0, files: 0, bytes: 0 };
@@ -914,6 +1132,7 @@ function createMetadata(gallery: GalleryInfo,
   const detail = gallery as GalleryDetail;
   const tags = galleryDetailTags(gallery);
   const language = galleryDetailLanguage(gallery);
+  const size = galleryDetailSize(gallery);
   return {
     version: 1,
     gid: gallery.gid,
@@ -934,9 +1153,51 @@ function createMetadata(gallery: GalleryInfo,
     detailTags: cloneGalleryTagGroups(tags),
     detailLanguage: language,
     language: detail.language,
+    detailSize: size,
+    size: detail.size !== undefined && detail.size.length > 0 ? detail.size : size,
     previewSet: cloneGalleryPreviews(detail.previewSet),
     readerTranslations: cloneReaderPageTranslations(readerTranslations)
   };
+}
+
+function buildMergedMetadata(gallery: GalleryInfo, previous: GalleryMetadata | null): GalleryMetadata {
+  const metadata = createMetadata(gallery, previous === null ? undefined : previous.readerTranslations);
+  if (previous !== null) {
+    if (metadata.titleJpn.length === 0 && previous.titleJpn.length > 0) metadata.titleJpn = previous.titleJpn;
+    if (metadata.thumb.length === 0 && previous.thumb.length > 0) metadata.thumb = previous.thumb;
+    if (metadata.posted.length === 0 && previous.posted.length > 0) metadata.posted = previous.posted;
+    if (metadata.uploader.length === 0 && previous.uploader.length > 0) metadata.uploader = previous.uploader;
+    if (metadata.pages <= 0) metadata.pages = previous.pages;
+    if (metadata.previewPages <= 0) metadata.previewPages = previous.previewPages;
+    if ((metadata.detailTags === undefined || metadata.detailTags.length === 0) &&
+      previous.detailTags !== undefined && previous.detailTags.length > 0) {
+      metadata.detailTags = cloneGalleryTagGroups(previous.detailTags);
+    }
+    if ((metadata.detailLanguage === undefined || metadata.detailLanguage.length === 0)) {
+      const previousLanguage = previous.detailLanguage === undefined ? previous.language : previous.detailLanguage;
+      if (previousLanguage !== undefined && previousLanguage.length > 0) {
+        metadata.detailLanguage = previousLanguage;
+        if (metadata.language === undefined || metadata.language.length === 0) {
+          metadata.language = previousLanguage;
+        }
+      }
+    }
+    if ((metadata.detailSize === undefined || metadata.detailSize.length === 0)) {
+      const previousSize = previous.detailSize === undefined ? previous.size : previous.detailSize;
+      if (previousSize !== undefined && previousSize.length > 0) {
+        metadata.detailSize = previousSize;
+        if (metadata.size === undefined || metadata.size.length === 0) {
+          metadata.size = previousSize;
+        }
+      }
+    }
+  }
+  const previews = new Map<number, GalleryPreview>();
+  for (const preview of (previous?.previewSet ?? []).concat(metadata.previewSet ?? [])) {
+    if (metadata.pages <= 0 || preview.index < metadata.pages) previews.set(preview.index, preview);
+  }
+  metadata.previewSet = Array.from(previews.values()).sort((a: GalleryPreview, b: GalleryPreview) => a.index - b.index);
+  return metadata;
 }
 
 function readRestoredGallery(directory: string, directoryName: string): RestoredGalleryData | null {
@@ -1096,7 +1357,8 @@ function metadataToGallery(metadata: GalleryMetadata): GalleryInfo {
     favoriteName: '',
     tagList: cloneStringArray(metadata.tagList),
     detailTags: cloneGalleryTagGroups(metadata.detailTags),
-    detailLanguage: metadata.detailLanguage === undefined ? metadata.language : metadata.detailLanguage
+    detailLanguage: metadata.detailLanguage === undefined ? metadata.language : metadata.detailLanguage,
+    detailSize: metadata.detailSize === undefined ? metadata.size : metadata.detailSize
   };
 }
 
@@ -1114,6 +1376,17 @@ function galleryDetailLanguage(item: GalleryInfo): string | undefined {
     return detail.language;
   }
   return item.detailLanguage;
+}
+
+function galleryDetailSize(item: GalleryInfo): string | undefined {
+  const detail = item as GalleryDetail;
+  if (detail.size !== undefined && detail.size.length > 0) {
+    return detail.size;
+  }
+  if (item.detailSize !== undefined && item.detailSize.length > 0) {
+    return item.detailSize;
+  }
+  return undefined;
 }
 
 function cloneStringArray(values: string[] | undefined): string[] | undefined {
@@ -1263,6 +1536,15 @@ function mergeGalleryDirectory(source: string, target: string): boolean {
     for (let i = 0; i < names.length; i++) {
       const sourcePath = source + '/' + names[i];
       if (names[i] === ANDROID_SPIDER_INFO_FILENAME || names[i] === OHOS_METADATA_FILENAME) {
+        continue;
+      }
+      if (names[i] === GALLERY_THUMBNAIL_FILENAME) {
+        const thumbTarget = target + '/' + GALLERY_THUMBNAIL_FILENAME;
+        if (!exists(thumbTarget) || fileSize(thumbTarget) <= 0) {
+          if (!copyFileVerified(sourcePath, thumbTarget)) {
+            complete = false;
+          }
+        }
         continue;
       }
       if (isDirectory(sourcePath)) {
@@ -1651,6 +1933,65 @@ function isDirectory(path: string): boolean {
     return fs.statSync(path).isDirectory();
   } catch (error) {
     return false;
+  }
+}
+
+async function isDirectoryAsync(path: string): Promise<boolean> {
+  if (path.length === 0) {
+    return false;
+  }
+  try {
+    return (await fs.stat(path)).isDirectory();
+  } catch (_error) {
+    return false;
+  }
+}
+
+async function isUsableFileAsync(path: string): Promise<boolean> {
+  if (path.length === 0) {
+    return false;
+  }
+  try {
+    const stat = await fs.stat(path);
+    return stat.isFile() && stat.size > 0;
+  } catch (_error) {
+    return false;
+  }
+}
+
+async function writeTextFileAtomicAsync(path: string, value: string): Promise<void> {
+  atomicTempFileSequence++;
+  const temporary = path + '.tmp.' + Date.now().toString() + '.' + atomicTempFileSequence.toString();
+  let file: fs.File | undefined = undefined;
+  try {
+    file = await fs.open(temporary, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);
+    const encoder = new util.TextEncoder();
+    for (let start = 0; start < value.length;) {
+      let end = Math.min(value.length, start + 32768);
+      if (end < value.length && /[\uD800-\uDBFF]/.test(value.charAt(end - 1))) {
+        end--;
+      }
+      const bytes = encoder.encodeInto(value.substring(start, end));
+      let written = 0;
+      while (written < bytes.byteLength) {
+        const chunk = written === 0 ? bytes.buffer : bytes.buffer.slice(written);
+        const count = await fs.write(file.fd, chunk);
+        if (count <= 0 || count > chunk.byteLength) {
+          throw new Error('Incomplete atomic metadata write');
+        }
+        written += count;
+      }
+      start = end;
+    }
+    await fs.close(file);
+    file = undefined;
+    await fs.rename(temporary, path);
+  } catch (error) {
+    if (file !== undefined) {
+      await fs.close(file).catch(() => {});
+    }
+    await fs.unlink(temporary).catch(() => {});
+    throw new Error(String(error));
   }
 }
 

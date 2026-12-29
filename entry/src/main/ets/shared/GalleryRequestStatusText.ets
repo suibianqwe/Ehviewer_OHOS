@@ -37,6 +37,8 @@ export function galleryRequestStatusZh(text: string): string {
     case 'Invalid gallery gid': return '无法从站点页面读取画廊详情，页面格式可能已变更';
     case 'Unable to read comments from the gallery page': return '站点返回了评论，但应用无法读取，请刷新详情后重试';
     case 'Comments unavailable': return '评论暂时无法加载';
+    case 'Previews unavailable': return '预览暂时无法加载';
+    case 'Tags unavailable': return '标签暂时无法加载';
     case 'Comments hidden by the local blacklist': return '评论已被本地黑名单隐藏';
     case 'Unable to read the comment vote response': return '无法确认评论投票是否成功';
     case 'Unable to read the tag vote response': return '无法确认标签投票是否成功';

@@ -332,9 +332,13 @@ export function createDetailFromGallery(gallery: GalleryInfo): GalleryDetail {
   detail.simpleTags = cloneStringArray(gallery.simpleTags);
   detail.tagList = cloneStringArray(gallery.tagList);
   detail.detailLanguage = gallery.detailLanguage;
+  detail.detailSize = galleryDetailSize(gallery);
   detail.detailTags = gallery.detailTags === undefined ? undefined : cloneGalleryTagGroups(gallery.detailTags);
   if (gallery.detailLanguage !== undefined && gallery.detailLanguage.length > 0) {
     detail.language = gallery.detailLanguage;
+  }
+  if (detail.detailSize !== undefined && detail.detailSize.length > 0) {
+    detail.size = detail.detailSize;
   }
   if (gallery.detailTags !== undefined && gallery.detailTags.length > 0) {
     detail.tags = cloneGalleryTagGroups(gallery.detailTags);
@@ -530,6 +534,17 @@ function galleryDetailTags(gallery: GalleryInfo): GalleryTagGroup[] | undefined 
   return cloneOptionalGalleryTagGroups(gallery.detailTags);
 }
 
+function galleryDetailSize(gallery: GalleryInfo): string | undefined {
+  const detail = gallery as GalleryDetail;
+  if (detail.size !== undefined && detail.size.length > 0) {
+    return detail.size;
+  }
+  if (gallery.detailSize !== undefined && gallery.detailSize.length > 0) {
+    return gallery.detailSize;
+  }
+  return undefined;
+}
+
 export function cloneGalleryInfo(gallery: GalleryInfo): GalleryInfo {
   const language = gallerySimpleLanguage(gallery);
   return {
@@ -553,6 +568,7 @@ export function cloneGalleryInfo(gallery: GalleryInfo): GalleryInfo {
     tagList: cloneStringArray(gallery.tagList),
     detailTags: galleryDetailTags(gallery),
     detailLanguage: galleryDetailLanguage(gallery),
+    detailSize: galleryDetailSize(gallery),
     historyTime: gallery.historyTime
   };
 }
@@ -672,6 +688,7 @@ export function cloneGalleryDetail(detail: GalleryDetail): GalleryDetail {
     tagList: base.tagList,
     detailTags: cloneGalleryTagGroups(detail.tags),
     detailLanguage: detail.language,
+    detailSize: detail.size.length > 0 ? detail.size : detail.detailSize,
     apiUid: detail.apiUid,
     apiKey: detail.apiKey,
     tags: cloneGalleryTagGroups(detail.tags),
@@ -2045,23 +2062,75 @@ function scheduleThumbnailReadyDelivery(): void {
   }, THUMBNAIL_READY_BATCH_DELAY_MS);
 }
 
-function loadThumbnailPath(url: string): Promise<string> {
+async function loadThumbnailPath(url: string, galleryGid: number = 0): Promise<string> {
   const context = getAbilityContext();
-  if (context === undefined || url.length === 0) {
-    return Promise.resolve('');
+  if (context === undefined) {
+    return '';
   }
-  return readerImageCache.ensureCached(context, url, EhUrl.getReferer(currentGallerySite()),
+  const downloadItem = galleryGid > 0 ? ehDownloadStore.getItem(galleryGid) : null;
+  if (downloadItem !== null) {
+    const persisted = await ehDownloadFileStore.findGalleryThumbnailAsync(context, downloadItem);
+    if (persisted.length > 0) {
+      return persisted;
+    }
+  }
+  if (url.length === 0) {
+    return '';
+  }
+  const cachedPath = await readerImageCache.ensureCached(context, url, EhUrl.getReferer(currentGallerySite()),
     IMAGE_DOWNLOAD_PRIORITY_BACKGROUND, undefined, '', { retryLimit: THUMBNAIL_RETRY_LIMIT });
+  if (cachedPath.length > 0 && downloadItem !== null) {
+    ehDownloadFileStore.saveGalleryThumbnailAsync(context, downloadItem, cachedPath).catch(() => {});
+  }
+  return cachedPath;
 }
 
-export function acquireThumbnailImage(url: string): GalleryThumbnailLease {
-  return galleryThumbnailDecodeCache.acquire(url, () => loadThumbnailPath(url));
+export function persistDownloadedGalleryThumbQuietly(context: common.UIAbilityContext, gallery: GalleryInfo,
+  downloadDirectory: string = ''): void {
+  const url = gallery.thumb === undefined ? '' : gallery.thumb.trim();
+  if (gallery.gid <= 0 || url.length === 0) {
+    return;
+  }
+  ehDownloadFileStore.findGalleryThumbnailAsync(context, gallery, downloadDirectory).then((existing: string) => {
+    if (existing.length > 0) {
+      return '';
+    }
+    return readerImageCache.ensureCached(context, url, EhUrl.getReferer(currentGallerySite()),
+      IMAGE_DOWNLOAD_PRIORITY_BACKGROUND, undefined, '', { retryLimit: THUMBNAIL_RETRY_LIMIT });
+  }).then((cachedPath: string) => {
+    if (cachedPath.length > 0) {
+      return ehDownloadFileStore.saveGalleryThumbnailAsync(context, gallery, cachedPath, downloadDirectory);
+    }
+    return '';
+  }).catch(() => {});
+}
+
+function thumbnailDecodeCacheKey(url: string, galleryGid: number = 0): string {
+  if (galleryGid > 0 && ehDownloadStore.getItem(galleryGid) !== null) {
+    return 'download-thumb://' + galleryGid.toString();
+  }
+  return url.length > 0 ? url : (galleryGid > 0 ? 'download-thumb://' + galleryGid.toString() : '');
+}
+
+export function acquireThumbnailImage(url: string, galleryGid: number = 0): GalleryThumbnailLease {
+  const key = thumbnailDecodeCacheKey(url, galleryGid);
+  return galleryThumbnailDecodeCache.acquire(key, () => loadThumbnailPath(url, galleryGid));
 }
 
 // Prefetch includes asynchronous decoding, deduplicated before any disk lookup.
-export function cacheThumbnailImage(url: string, onReady?: (path: string) => void, onError?: () => void): void {
-  if (onReady === undefined && onError === undefined && url.length > 0) {
-    galleryThumbnailDecodeCache.prefetch(url, () => loadThumbnailPath(url));
+export function cacheThumbnailImage(url: string, onReady?: (path: string) => void, onError?: () => void,
+  galleryGid: number = 0): void {
+  if (onReady === undefined && onError === undefined) {
+    if (galleryGid <= 0) {
+      if (url.length > 0) {
+        galleryThumbnailDecodeCache.prefetch(url, () => loadThumbnailPath(url));
+      }
+      return;
+    }
+    const key = thumbnailDecodeCacheKey(url, galleryGid);
+    if (key.length > 0) {
+      galleryThumbnailDecodeCache.prefetch(key, () => loadThumbnailPath(url, galleryGid));
+    }
     return;
   }
   const context = getAbilityContext();

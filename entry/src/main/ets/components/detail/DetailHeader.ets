@@ -68,6 +68,7 @@ export struct DetailHeader {
       Row({ space: 10 }) {
         GalleryThumb({
           url: this.detail.thumb === undefined ? '' : this.detail.thumb,
+          galleryGid: this.detail.gid,
           widthValue: 0,
           heightValue: 0,
           onImageAspectRatio: (aspectRatio: number) => {
