@@ -78,6 +78,7 @@ export struct ReaderSessionScene {
   private readerImageWindowOwner: number = readerImageRequestControl.createOwner();
   private readerVisiblePageIndexes: number[] = [];
   private downloadedImageSizes: Map<string, Promise<ReaderSourceImageSize>> = new Map();
+  private validatedReaderImagePaths: Set<string> = new Set();
 
   aboutToAppear(): void {
     this.readerSceneActive = true;
@@ -118,6 +119,7 @@ export struct ReaderSessionScene {
     this.readerPageLoadRequests.clear();
     this.readerImageRecoveryRequests.clear();
     this.downloadedImageSizes.clear();
+    this.validatedReaderImagePaths.clear();
     this.readerPreviewPageSize = session.previewSize ?? 0;
     this.readerTranslationLoads = [];
     this.readerTranslationLoadPriorities.clear();
@@ -215,6 +217,31 @@ export struct ReaderSessionScene {
       (page.cachedOriginImagePath !== undefined && page.cachedOriginImagePath.length > 0);
   }
 
+  private normalizeReaderPageUrl(url: string): string {
+    if (url.length === 0) {
+      return '';
+    }
+    return url.replace(/([?&])nl=[^&]*(&?)/, (_match: string, sep: string, tail: string) => tail.length > 0 ? sep : '')
+      .replace(/[?&]$/, '');
+  }
+
+  private hasDownloadedSpreadSizesReady(index: number): boolean {
+    if (ehSettingsStore.getValue('adaptive_dual_page', 'Off') !== 'On') {
+      return true;
+    }
+    const current = this.readerPreviewForIndex(index);
+    if (current === null || current.width <= 0 || current.height <= 0) {
+      return false;
+    }
+    if (index + 1 < this.readerTotalPages()) {
+      const next = this.readerPreviewForIndex(index + 1);
+      if (next !== null && next.imageUrl.length === 0 && (next.width <= 0 || next.height <= 0)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private existingReaderPage(index: number, expectedPageUrl: string = ''): GalleryPage | null {
     for (let i = 0; i < this.readerPages.length; i++) {
       if (this.readerPages[i].index !== index) {
@@ -225,7 +252,8 @@ export struct ReaderSessionScene {
         return null;
       }
       if (expectedPageUrl.length > 0 && expectedPageUrl.indexOf('ehviewer://') !== 0 &&
-        candidate.pageUrl.length > 0 && candidate.pageUrl !== expectedPageUrl) {
+        candidate.pageUrl.length > 0 &&
+        this.normalizeReaderPageUrl(candidate.pageUrl) !== this.normalizeReaderPageUrl(expectedPageUrl)) {
         return null;
       }
       return cloneGalleryPage(candidate);
@@ -255,7 +283,7 @@ export struct ReaderSessionScene {
       if (context !== undefined) {
         const cachedPath = readerImageCache.getCachedPath(context, next.imageUrl,
           readerPageImageCacheKey(next, false));
-        if (cachedPath.length > 0) {
+        if (cachedPath.length > 0 && this.validatedReaderImagePaths.has(cachedPath)) {
           next.cachedImagePath = cachedPath;
         }
       }
@@ -276,11 +304,15 @@ export struct ReaderSessionScene {
       this.syncCachedPageForPreview(preview) : null;
     let readyPage: GalleryPage | null = this.hasReadyPageImage(existing) ? existing :
       (this.hasReadyPageImage(cachedFromStore) ? cachedFromStore : null);
-    if (readyPage === null && !forceReload && preview.imageUrl.length === 0) {
+    if (readyPage !== null && preview.imageUrl.length === 0 && !this.hasDownloadedSpreadSizesReady(preview.index)) {
+      readyPage = null;
+    }
+    if (readyPage === null && !forceReload && preview.imageUrl.length === 0 &&
+      this.hasDownloadedSpreadSizesReady(preview.index)) {
       const context = this.readerContext();
       if (context !== undefined) {
         const localPath = ehDownloadFileStore.findPageImage(context, this.detail, preview.index);
-        if (localPath.length > 0) {
+        if (localPath.length > 0 && this.validatedReaderImagePaths.has(localPath)) {
           readyPage = {
             pageUrl: preview.pageUrl,
             imageUrl: '',
@@ -338,17 +370,17 @@ export struct ReaderSessionScene {
         this.preloadReaderPages(this.pageIndex);
         return;
       }
-      this.continueLoadReaderPage(preview);
+      this.continueLoadReaderPage(preview, forceReload);
       this.preloadReaderPages(this.pageIndex);
     }).catch(() => {
       if (this.readerSceneActive && this.detail.gid === galleryId) {
-        this.continueLoadReaderPage(preview);
+        this.continueLoadReaderPage(preview, forceReload);
         this.preloadReaderPages(this.pageIndex);
       }
     });
   }
 
-  private continueLoadReaderPage(preview: GalleryPreview): void {
+  private continueLoadReaderPage(preview: GalleryPreview, forceReload: boolean = false): void {
     if (!this.isReaderPageWanted(preview.index)) {
       return;
     }
@@ -359,7 +391,10 @@ export struct ReaderSessionScene {
       return;
     }
 
-    let cached = galleryPageCache.get(preview.pageUrl);
+    if (forceReload) {
+      galleryPageCache.remove(preview.pageUrl);
+    }
+    let cached = forceReload ? null : galleryPageCache.get(preview.pageUrl);
     if (cached !== null && cached.imageUrl === preview.imageUrl) {
       galleryPageCache.remove(preview.pageUrl);
       cached = null;
@@ -501,6 +536,9 @@ export struct ReaderSessionScene {
   }
 
   private applyCachedReaderPage(index: number, cachedPage: GalleryPage, fallbackPageUrl: string): void {
+    if (cachedPage.cachedImagePath !== undefined && cachedPage.cachedImagePath.length > 0) {
+      this.validatedReaderImagePaths.add(cachedPage.cachedImagePath);
+    }
     galleryPageCache.put(cachedPage.pageUrl.length > 0 ? cachedPage.pageUrl : fallbackPageUrl, cachedPage);
     this.setReaderPage(index, cachedPage);
     if (this.pageIndex === index) {
@@ -526,6 +564,7 @@ export struct ReaderSessionScene {
       this.detailRequestUrl) || !this.readerSceneActive || this.detail.gid !== galleryId) {
       return false;
     }
+    this.validatedReaderImagePaths.add(path);
     // Imported books have no useful preview dimensions. Decide the local spread
     // from headers before publishing pixels, rather than rendering a single page
     // and replacing its Image subtree once onComplete discovers the second page.
@@ -651,6 +690,9 @@ export struct ReaderSessionScene {
   }
 
   private applyCloudPage(index: number, page: GalleryPage, path: string): boolean {
+    if (path.length > 0) {
+      this.validatedReaderImagePaths.add(path);
+    }
     const applied: GalleryPage = {
       pageUrl: page.pageUrl,
       imageUrl: page.imageUrl,
