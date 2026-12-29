@@ -75,8 +75,8 @@ test('DownloadScene uses LazyForEach with generous cachedCount, thumbnail prefet
   assert.match(settingsStore, /key: 'download_list_page_size', value: '50'/);
   assert.match(settingsStore, /key: 'download_list_pagination_pinned', value: 'Off'/);
   const shared = read('shared/EhShared.ets');
-  assert.match(shared, /optionSettingsRow\('download_list_page_size', 'Galleries per page'/);
-  assert.match(shared, /optionSettingsRow\('download_list_pagination_pinned', 'Pin pagination bar'/);
+  assert.match(shared, /const paginationEnabled = settingEntryValue\(entries, 'download_list_pagination', 'On'\) !== 'Off';/);
+  assert.match(shared, /if \(paginationEnabled\)\s*\{\s*rows\.push\(\s*optionSettingsRow\('download_list_page_size', 'Galleries per page'[\s\S]*?optionSettingsRow\('download_list_pagination_pinned', 'Pin pagination bar'/);
   assert.match(shared, /export function prefetchThumbnailImage\(/);
 
   const paginationUi = read('components/DownloadPaginationComponents.ets');
