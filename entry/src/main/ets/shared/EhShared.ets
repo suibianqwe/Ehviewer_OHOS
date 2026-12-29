@@ -2121,6 +2121,12 @@ export function acquireThumbnailImage(url: string, galleryGid: number = 0): Gall
 export function cacheThumbnailImage(url: string, onReady?: (path: string) => void, onError?: () => void,
   galleryGid: number = 0): void {
   if (onReady === undefined && onError === undefined) {
+    if (galleryGid <= 0) {
+      if (url.length > 0) {
+        galleryThumbnailDecodeCache.prefetch(url, () => loadThumbnailPath(url));
+      }
+      return;
+    }
     const key = thumbnailDecodeCacheKey(url, galleryGid);
     if (key.length > 0) {
       galleryThumbnailDecodeCache.prefetch(key, () => loadThumbnailPath(url, galleryGid));
