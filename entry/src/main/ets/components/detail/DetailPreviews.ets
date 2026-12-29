@@ -4,6 +4,7 @@ import {
   cachePreviewThumbnail,
   createEmptyPreview,
   readerLocalImageSource,
+  uiStatusText,
   uiText
 } from '../../shared/EhShared';
 import {
@@ -40,6 +41,7 @@ export struct DetailPreviews {
   @Prop previewPages: number = 0;
   @Prop totalPages: number = 0;
   @Prop isDetailLoaded: boolean = false;
+  @Prop statusText: string = '';
   onSelectPreview: (preview: GalleryPreview) => void = () => {};
   onOpenJumpPanel: () => void = () => {};
   @State contentWidth: number = 0;
@@ -86,6 +88,13 @@ export struct DetailPreviews {
     }
   }
 
+  private previewSummaryText(): string {
+    if (!this.isDetailLoaded) {
+      return this.statusText.length > 0 ? uiStatusText(this.statusText) : uiText('Loading previews...');
+    }
+    return uiText(this.previews.length.toString() + ' thumbnails / ' + this.previewTotalPages().toString() + ' pages');
+  }
+
   build() {
     Column() {
       Text(uiText('Previews'))
@@ -93,8 +102,7 @@ export struct DetailPreviews {
         .fontWeight(FontWeight.Medium)
         .fontColor(themePrimaryText())
         .width('100%')
-      Text(!this.isDetailLoaded ? uiText('Loading previews...') :
-        uiText(this.previews.length.toString() + ' thumbnails / ' + this.previewTotalPages().toString() + ' pages'))
+      Text(this.previewSummaryText())
         .fontSize(12)
         .fontColor(this.isDetailLoaded && this.previewTotalPages() > 1 ?
           themeAccentTextColor() : themeSecondaryText())
@@ -109,7 +117,7 @@ export struct DetailPreviews {
         Text(uiText('No previews'))
           .fontSize(12)
           .fontColor(themeSecondaryText())
-      } else if (!this.isDetailLoaded && this.previews.length === 0) {
+      } else if (!this.isDetailLoaded && this.previews.length === 0 && this.statusText.length === 0) {
         Row({ space: 8 }) {
           LoadingProgress()
             .width(24)
@@ -122,7 +130,7 @@ export struct DetailPreviews {
         .width('100%')
         .height(52)
         .justifyContent(FlexAlign.Center)
-      } else {
+      } else if (this.previews.length > 0) {
         Flex({ wrap: FlexWrap.Wrap }) {
           ForEach(this.previews, (preview: GalleryPreview, index: number) => {
             PreviewTile({

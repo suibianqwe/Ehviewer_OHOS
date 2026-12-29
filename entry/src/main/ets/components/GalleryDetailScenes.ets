@@ -462,6 +462,10 @@ export struct GalleryDetailScene {
     this.onHideTag(fullTag);
   }
 
+  private detailLoadFailed(): boolean {
+    return !this.isDetailLoaded && this.statusText.startsWith('Detail load failed: ');
+  }
+
   private startDetailPullRefresh(): void {
     this.detailRefreshing = true;
     let finished = false;
@@ -519,6 +523,7 @@ export struct GalleryDetailScene {
                 detail: this.detail,
                 requestUrl: this.requestUrl,
                 isDetailLoaded: this.isDetailLoaded,
+                detailLoadFailed: this.detailLoadFailed(),
                 onMoreInfo: this.onShowInfo
               })
             }
@@ -527,6 +532,7 @@ export struct GalleryDetailScene {
               DetailActions({
                 detail: this.detail,
                 isDetailLoaded: this.isDetailLoaded,
+                detailLoadFailed: this.detailLoadFailed(),
                 isFavorited: this.isFavorited,
                 onFavorite: this.onFavorite,
                 onShare: this.onShare,
@@ -546,6 +552,7 @@ export struct GalleryDetailScene {
                 renderVersion: this.renderVersion,
                 tags: this.detail.tags,
                 isDetailLoaded: this.isDetailLoaded,
+                statusText: this.detailLoadFailed() ? 'Tags unavailable' : '',
                 onTagSearch: this.onTagSearch,
                 onAddTag: this.onAddTag,
                 onOpenTagVote: (info: GalleryTagInfo) => {
@@ -559,7 +566,7 @@ export struct GalleryDetailScene {
                 comments: this.detail.comments,
                 isDetailLoaded: this.isDetailLoaded,
                 statusText: this.isDetailLoaded ? this.commentLoadWarning :
-                  (this.statusText.startsWith('Detail load failed: ') ? 'Comments unavailable' : ''),
+                  (this.detailLoadFailed() ? 'Comments unavailable' : ''),
                 translateComments: this.translationEnabled,
                 onComments: this.onComments,
                 onVoteComment: this.onVoteComment,
@@ -573,6 +580,7 @@ export struct GalleryDetailScene {
                 previewPages: this.detail.previewPages,
                 totalPages: this.previewJumpTotalPages(),
                 isDetailLoaded: this.isDetailLoaded,
+                statusText: this.detailLoadFailed() ? 'Previews unavailable' : '',
                 onSelectPreview: this.onSelectPreview,
                 onOpenJumpPanel: () => {
                   this.openPreviewJumpPanel();

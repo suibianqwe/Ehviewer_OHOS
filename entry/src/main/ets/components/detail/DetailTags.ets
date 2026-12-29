@@ -4,6 +4,7 @@ import {
   LANGUAGE_REVISION_KEY,
   shouldShowTagTranslations,
   tagNamespaceDisplayName,
+  uiStatusText,
   uiText
 } from '../../shared/EhShared';
 import { sortedStringKey, toggleStringValue } from '../../shared/EhShared';
@@ -41,6 +42,7 @@ export struct DetailTags {
   @Prop @Watch('syncExternalData') renderVersion: number = 0;
   @Prop @Watch('syncExternalData') tags: GalleryTagGroup[] = [];
   @Prop @Watch('syncExternalData') isDetailLoaded: boolean = false;
+  @Prop statusText: string = '';
   onTagSearch: (namespace: string, tag: string) => void = (_namespace: string, _tag: string) => {};
   onAddTag: (fullTag: string) => void = (_fullTag: string) => {};
   onOpenTagVote: (info: GalleryTagInfo) => void = (_info: GalleryTagInfo) => {};
@@ -162,17 +164,7 @@ export struct DetailTags {
         .width('100%')
         .alignItems(VerticalAlign.Center)
 
-        if (!this.isDetailLoaded) {
-          Text(uiText('Loading tags...'))
-            .fontSize(12)
-            .fontColor(themeSecondaryText())
-            .margin({ top: 8 })
-        } else if (this.visibleTags.length === 0) {
-          Text(uiText('No tags parsed'))
-            .fontSize(12)
-            .fontColor(themeSecondaryText())
-            .margin({ top: 8 })
-        } else {
+        if (this.visibleTags.length > 0) {
           Column({ space: 4 }) {
             ForEach(this.visibleTags, (group: GalleryTagGroup) => {
               TagGroupRow({
@@ -190,6 +182,21 @@ export struct DetailTags {
           }
           .width('100%')
           .margin({ top: 8 })
+        } else if (this.isDetailLoaded) {
+          Text(uiText('No tags parsed'))
+            .fontSize(12)
+            .fontColor(themeSecondaryText())
+            .margin({ top: 8 })
+        } else if (this.statusText.length > 0) {
+          Text(uiStatusText(this.statusText))
+            .fontSize(12)
+            .fontColor(themeSecondaryText())
+            .margin({ top: 8 })
+        } else {
+          Text(uiText('Loading tags...'))
+            .fontSize(12)
+            .fontColor(themeSecondaryText())
+            .margin({ top: 8 })
         }
 
         if (this.editMode && this.isDetailLoaded) {

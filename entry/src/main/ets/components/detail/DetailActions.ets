@@ -34,6 +34,7 @@ import {
 export struct DetailActions {
   @Prop detail: GalleryDetail = createEmptyDetail();
   @Prop isDetailLoaded: boolean = false;
+  @Prop detailLoadFailed: boolean = false;
   @Prop isFavorited: boolean = false;
   onFavorite: () => void = () => {};
   onShare: () => void = () => {};
@@ -112,7 +113,8 @@ export struct DetailActions {
         rating: this.detail.rating,
         rated: this.detail.rated,
         ratingCount: this.detail.ratingCount,
-        isDetailLoaded: this.isDetailLoaded
+        isDetailLoaded: this.isDetailLoaded,
+        detailLoadFailed: this.detailLoadFailed
       })
         .margin({ top: 8 })
     }
@@ -128,6 +130,7 @@ export struct RatingSummary {
   @Prop rated: boolean = false;
   @Prop ratingCount: number = 0;
   @Prop isDetailLoaded: boolean = false;
+  @Prop detailLoadFailed: boolean = false;
 
   private ratingLabel(): string {
     if (this.rating < 0) {
@@ -136,9 +139,19 @@ export struct RatingSummary {
     return this.rating.toString() + ' / 5';
   }
 
+  private summaryText(): string {
+    if (this.isDetailLoaded) {
+      return this.ratingLabel() + '  (' + this.ratingCount.toString() + ')';
+    }
+    if (this.detailLoadFailed) {
+      return this.ratingLabel();
+    }
+    return uiText('Loading rating...');
+  }
+
   build() {
     Column() {
-      Text(this.isDetailLoaded ? this.ratingLabel() + '  (' + this.ratingCount.toString() + ')' : uiText('Loading rating...'))
+      Text(this.summaryText())
         .fontSize(13)
         .fontColor(themeSecondaryText())
       Row({ space: 2 }) {

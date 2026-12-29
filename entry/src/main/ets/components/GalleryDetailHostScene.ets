@@ -53,6 +53,7 @@ import {
   toggleDetailDownloadTask
 } from '../services/GalleryDetailSupport';
 import {
+  applyLocalMetadataFallback,
   createEmptyGalleryDetailLink,
   createGalleryDetailLinkFromUrl,
   GalleryDetailLink,
@@ -530,6 +531,7 @@ export struct GalleryDetailHostScene {
     this.syncLocalFavoriteState();
     this.favoriteBusy = false;
     const requestGid = this.detailLink.gid;
+    this.hydrateDownloadedMetadataFallback(requestGeneration, requestGid);
     this.renderVersion++;
     loadGalleryDetailModule(this.client, this.detailLink, forceReload).then((result: GalleryDetailModuleLoadResult) => {
       if (!this.detailRequestGate.isCurrent(requestGeneration) || this.detailLink.gid !== requestGid ||
@@ -576,6 +578,29 @@ export struct GalleryDetailHostScene {
         done();
       }
     });
+  }
+
+  private hydrateDownloadedMetadataFallback(requestGeneration: number, requestGid: number): void {
+    if (this.detail.tags.length > 0 && this.detail.size.length > 0 &&
+      this.detail.thumb !== undefined && this.detail.thumb.length > 0) {
+      return;
+    }
+    const download = findDetailDownloadItem(requestGid);
+    const context = getAbilityContext();
+    if (download === null || context === undefined) {
+      return;
+    }
+    ehDownloadFileStore.readGalleryMetadataAsync(context, download, download.archiveUri).then((metadata) => {
+      if (metadata === null || this.detailLoaded || !this.detailRequestGate.isCurrent(requestGeneration) ||
+        this.detailLink.gid !== requestGid || this.detail.gid !== requestGid) {
+        return;
+      }
+      const next = cloneGalleryDetail(this.detail);
+      if (applyLocalMetadataFallback(next, metadata, download.fileSize)) {
+        this.detail = next;
+        this.renderVersion++;
+      }
+    }).catch(() => {});
   }
 
   private refreshCurrentDetail(done: () => void): void {
@@ -677,6 +702,9 @@ export struct GalleryDetailHostScene {
   }
 
   private jumpPreviewPage(pageIndex: number): void {
+    if (!this.detailLoaded) {
+      return;
+    }
     const total = this.detail.previewPages;
     if (total <= 0) {
       this.detailStatus = 'Preview pages are unavailable';
@@ -1676,7 +1704,7 @@ export struct GalleryDetailHostScene {
   }
 
   private async loadNextDetailPreviewPage(): Promise<void> {
-    if (this.previewJumpLoading) {
+    if (!this.detailLoaded || this.previewJumpLoading) {
       return;
     }
     const referer = this.detailRequestUrl.length > 0 ? this.detailRequestUrl : this.detailLink.referer;
