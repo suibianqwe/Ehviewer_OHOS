@@ -1,5 +1,6 @@
-import { BOTTOM_AVOID_HEIGHT_KEY, uiText } from '../shared/EhShared';
+import { BOTTOM_AVOID_HEIGHT_KEY, galleryListMode, uiText } from '../shared/EhShared';
 import {
+  themeAccentTextColor,
   themeFieldBackground,
   themeOnPrimaryText,
   themePrimaryColor,
@@ -244,4 +245,34 @@ export struct DownloadJumpOverlay {
     .width('100%')
     .height('100%')
   }
+}
+
+export class DownloadScrollController {
+  private downloadListScroller: ListScroller = new ListScroller();
+  private downloadFlowScroller: Scroller = new Scroller();
+
+  current(): Scroller {
+    return galleryListMode() === 'Thumb' ? this.downloadFlowScroller : this.downloadListScroller;
+  }
+
+  toItem(index: number): void {
+    if (galleryListMode() === 'Thumb') {
+      this.downloadFlowScroller.scrollToIndex(index);
+    } else {
+      this.downloadListScroller.scrollToItemInGroup(0, index, false, ScrollAlign.START);
+    }
+  }
+}
+
+export function chooseDownloadSelection(context: UIContext, select: (pageOnly: boolean) => void): void {
+  context.getPromptAction().showDialog({
+    title: uiText('Select all'),
+    buttons: [
+      { text: uiText('Cancel'), color: themeSecondaryText() },
+      { text: uiText('This page'), color: themeAccentTextColor() },
+      { text: uiText('All results'), color: themeAccentTextColor() }
+    ]
+  }).then((data) => {
+    if (data.index === 1 || data.index === 2) select(data.index === 1);
+  }).catch(() => {});
 }

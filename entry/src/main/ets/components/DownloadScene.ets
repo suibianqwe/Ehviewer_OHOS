@@ -102,6 +102,7 @@ import {
   DownloadStatusFilterOverlay, DownloadToolColumn, DownloadCardStatus, DownloadCardState,
 } from './DownloadComponents';
 import {
+  DownloadScrollController, chooseDownloadSelection,
   DOWNLOAD_PINNED_PAGINATION_BAR_CONTENT_HEIGHT, DownloadJumpOverlay, DownloadPaginationFooter,
 } from './DownloadPaginationComponents';
 
@@ -268,7 +269,9 @@ export struct DownloadScene {
   holdingHandSettingRevision: number = 0;
   @StorageProp(FLOATING_ACTION_SIDE_REVISION_KEY) @Watch('onFloatingActionSideSettingChanged')
   floatingActionSideRevision: number = 0;
-  private downloadScroller: Scroller = new Scroller();
+  private downloadPositions: Map<number, number> = new Map<number, number>();
+  private downloadScroll: DownloadScrollController = new DownloadScrollController();
+  private get downloadScroller(): Scroller { return this.downloadScroll.current(); }
   private cardScrollAnchor: GalleryCardScrollAnchor = new GalleryCardScrollAnchor();
   private splitDragStartWidth: number = 0;
   private downloadScrollOffset: number = 0;
@@ -322,7 +325,7 @@ export struct DownloadScene {
         const nextSortMode = normalizeDownloadSortMode(ehSettingsStore.getValue(DOWNLOAD_SORT_SETTING_KEY, 'Default'));
         const nextDragSort = nextSortMode === 'Manual' && ehSettingsStore.getValue(DOWNLOAD_DRAG_SORT_SETTING_KEY, 'Off') === 'On';
         const sortChanged = nextSortMode !== this.sortMode || nextDragSort !== this.dragSortEnabled;
-        const pageConfigChanged = isDownloadListPaginationEnabled() !== this.downloadPaginationEnabled ||
+        const pageConfigChanged = (!nextDragSort && isDownloadListPaginationEnabled()) !== this.downloadPaginationEnabled ||
           isDownloadListPaginationPinned() !== this.downloadPaginationPinned || downloadListPageSize() !== this.downloadPageSize;
         this.sortMode = nextSortMode;
         this.dragSortEnabled = nextDragSort;
@@ -893,6 +896,7 @@ export struct DownloadScene {
   }
 
   private toggleDownloadDragSort(): void {
+    const anchor = this.downloadFirstVisibleIndex;
     this.dragSortEnabled = !this.dragSortEnabled;
     this.draggingDownloadGid = 0;
     this.downloadActionsExpanded = false;
@@ -901,9 +905,14 @@ export struct DownloadScene {
       ehDownloadStore.seedManualOrder(this.visibleItems.map((item: DownloadInfo): number => item.gid));
       this.sortMode = 'Manual';
       this.downloadProjection.clearKeys();
-      this.refreshDownloadRows();
       this.persistDownloads();
     }
+    this.downloadJumpPageIndex = Math.floor(anchor / Math.max(1, this.downloadPageSize));
+    this.syncDownloadListSource();
+    const local = Math.max(0, anchor - this.globalDownloadIndex(0));
+    setTimeout(() => {
+      if (this.downloadSceneActive && local < this.downloadListSource.totalCount()) this.downloadScroll.toItem(local);
+    }, 0);
     this.saveDownloadSortSettings();
   }
 
@@ -914,14 +923,11 @@ export struct DownloadScene {
     }
     this.draggingDownloadGid = item.gid;
     this.downloadProjection.invalidate();
-    const activeItems = sliceDownloadPage(this.visibleItems, this.downloadJumpPageIndex,
-      this.downloadPageSize, this.downloadPaginationEnabled);
-    this.downloadReorder.start(activeItems, item.gid, event, this.getUIContext(),
+    this.downloadReorder.start(this.visibleItems, item.gid, event, this.getUIContext(),
       (items: DownloadInfo[]) => {
+        this.updateDownloadPositions(items);
+        this.visibleItems = items;
         this.downloadListSource.setItems(items);
-        if (!this.downloadPaginationEnabled) {
-          this.visibleItems = items;
-        }
       },
       (dy: number) => { this.downloadScroller.scrollBy(0, dy); });
     const record = new unifiedDataChannel.PlainText();
@@ -1140,14 +1146,20 @@ export struct DownloadScene {
   }
 
   private globalIndexForDownloadGid(gid: number): number {
-    for (let i = 0; i < this.downloadListSource.totalCount(); i++) {
-      if (this.downloadListSource.getData(i).gid === gid) return this.globalDownloadIndex(i);
+    const index = this.downloadPositions.get(gid) ?? -1;
+    const start = this.globalDownloadIndex(0);
+    return index >= start && index < start + this.downloadListSource.totalCount() ? index : -1;
+  }
+
+  private updateDownloadPositions(items: DownloadInfo[]): void {
+    this.downloadPositions.clear();
+    for (let i = 0; i < items.length; i++) {
+      this.downloadPositions.set(items[i].gid, i);
     }
-    return -1;
   }
 
   private syncDownloadListSource(resetPage: boolean = false): void {
-    this.downloadPaginationEnabled = isDownloadListPaginationEnabled();
+    this.downloadPaginationEnabled = !this.dragSortEnabled && isDownloadListPaginationEnabled();
     this.downloadPaginationPinned = isDownloadListPaginationPinned();
     this.downloadPageSize = downloadListPageSize();
     const nextPage = resetPage ? 0 : clampDownloadPageIndex(this.downloadJumpPageIndex, this.visibleItems.length, this.downloadPageSize);
@@ -1191,7 +1203,11 @@ export struct DownloadScene {
 
   private handleDownloadVisibleRange(localFirst: number, localLast: number): void {
     const offset = downloadPageStartOffset(this.downloadJumpPageIndex, this.downloadPageSize, this.downloadPaginationEnabled);
-    this.setVisibleTranslationRange(offset + localFirst, offset + localLast);
+    if (localFirst < 0 || localLast < localFirst) return;
+    this.translationVisibleItems = [];
+    this.downloadFirstVisibleIndex = offset + localFirst;
+    this.translationVisibleStart = offset + localFirst;
+    this.translationVisibleEnd = offset + localLast;
     this.prefetchDownloadThumbnailRange(localFirst, localLast);
   }
 
@@ -1218,15 +1234,13 @@ export struct DownloadScene {
     const targetPage = Math.max(1, Math.min(parsed, total));
     if (this.downloadPaginationEnabled) { this.goToDownloadPage(targetPage - 1); return; }
     const targetItemIndex = (targetPage - 1) * this.downloadPageSize;
-    const scrollIndex = galleryListMode() === 'Thumb' ? targetItemIndex :
-      Math.floor(targetItemIndex / Math.max(1, this.downloadColumnCount())) + 1;
     this.downloadJumpPageIndex = targetPage - 1;
     this.downloadJumpDraft = targetPage.toString();
     this.downloadScrollOffset = 0;
     this.toolbarOffsetY = 0;
     this.syncToolbarOffsetState();
     try {
-      this.downloadScroller.scrollToIndex(scrollIndex);
+      this.downloadScroll.toItem(targetItemIndex);
       this.statusText = 'Page ' + targetPage.toString() + '/' + total.toString();
     } catch (error) {
       this.statusText = 'Jump failed: ' + String(error);
@@ -1318,24 +1332,22 @@ export struct DownloadScene {
       this.statusText = 'No downloads to select';
       return;
     }
-    let selected = '';
-    for (let i = 0; i < this.visibleItems.length; i++) {
-      selected += this.selectedKey(this.visibleItems[i].gid);
+    if (!this.downloadPaginationEnabled || this.downloadJumpTotalPages() <= 1) {
+      this.selectDownloadRange(this.visibleItems);
+      return;
     }
+    chooseDownloadSelection(this.getUIContext(), (pageOnly) => {
+      this.selectDownloadRange(pageOnly ?
+        sliceDownloadPage(this.visibleItems, this.downloadJumpPageIndex, this.downloadPageSize, true) : this.visibleItems);
+    });
+  }
+
+  private selectDownloadRange(items: DownloadInfo[]): void {
+    let selected = '';
+    for (let i = 0; i < items.length; i++) selected += this.selectedKey(items[i].gid);
     this.selectedDownloadGids = selected;
     this.downloadActionsExpanded = true;
-    this.statusText = 'Selected ' + this.visibleItems.length.toString() + ' downloaded galleries';
-  }
-
-  private downloadCardPreferredWidth(): number {
-    if (galleryListMode() === 'Thumb') {
-      return galleryThumbnailPreferredColumnWidth();
-    }
-    return galleryDetailCardPreferredWidth();
-  }
-
-  private downloadCardGap(): number {
-    return uiListGap();
+    this.statusText = 'Selected ' + items.length.toString() + ' downloaded galleries';
   }
 
   private downloadContentPadding(): number {
@@ -1351,8 +1363,8 @@ export struct DownloadScene {
     if (availableWidth <= 0 || Number.isNaN(availableWidth)) {
       return 1;
     }
-    const preferred = this.downloadCardPreferredWidth();
-    const gap = this.downloadCardGap();
+    const preferred = galleryListMode() === 'Thumb' ? galleryThumbnailPreferredColumnWidth() : galleryDetailCardPreferredWidth();
+    const gap = uiListGap();
     return galleryListColumnCount(width, preferred, gap);
   }
 
@@ -1490,6 +1502,7 @@ export struct DownloadScene {
       if (items === undefined || !this.downloadSceneActive || !this.downloadProjection.isCurrent(revision)) {
         return;
       }
+      this.updateDownloadPositions(items);
       this.visibleItems = items;
       this.syncDownloadListSource(false);
       if (this.downloadBrowsePositionLoaded && !this.downloadBrowsePositionRestored) {
@@ -1543,15 +1556,6 @@ export struct DownloadScene {
     const offset = downloadPageStartOffset(this.downloadJumpPageIndex, this.downloadPageSize,
       this.downloadPaginationEnabled);
     this.prefetchDownloadThumbnailRange(Math.max(0, start - offset), Math.max(0, end - offset));
-  }
-
-  private setVisibleTranslationRange(start: number, end: number): void {
-    this.translationVisibleItems = [];
-    this.translationVisibleStart = start;
-    this.translationVisibleEnd = end;
-    if (start >= 0) {
-      this.downloadFirstVisibleIndex = start;
-    }
   }
 
   private translationPriorityFor(index: number): number {
@@ -1815,8 +1819,9 @@ export struct DownloadScene {
     const cloudAvailable = remoteStorageProfileStore.profileForPurpose(REMOTE_STORAGE_PURPOSE_DOWNLOADS) !== null;
     this.getUIContext().getPromptAction().showDialog({
       title: uiText('Delete'),
-      message: uiStatusText(cloudAvailable ?
-        'Delete from this device or from the cloud (all devices)?' :
+      message: cloudAvailable ?
+        uiStatusText('Selected ' + selected.length.toString() + ' downloaded galleries') + '\n' +
+        uiStatusText('Delete from this device or from the cloud (all devices)?') : uiStatusText(
         'Delete ' + selected.length.toString() + ' selected downloads and their files?'),
       buttons: cloudAvailable ? [
         {
@@ -2161,7 +2166,7 @@ export struct DownloadScene {
 
   @Builder
   private downloadListEdgeSpacer() {
-    Row().width('100%').height(this.downloadCardGap()).backgroundColor(themePageBackground())
+    Row().width('100%').height(uiListGap()).backgroundColor(themePageBackground())
   }
 
   @Builder
@@ -2193,7 +2198,7 @@ export struct DownloadScene {
           ListItem() {
             this.downloadCardContent(item, this.globalDownloadIndex(index))
           }
-          .margin({ bottom: this.downloadCardGap() })
+          .margin({ bottom: uiListGap() })
           .reuseId('download-card-item')
           .onVisibleAreaChange([0.0, 0.01], (visible: boolean, _ratio: number) => {
             this.downloadReorder.markVisible(item.gid, visible);
@@ -2210,7 +2215,7 @@ export struct DownloadScene {
     .id('download-reorder-viewport')
     .onDragMove((event: DragEvent) => { this.downloadReorder.move(event); })
     .onDrop((event: DragEvent) => { this.dropDownloadDrag(event); })
-    .lanes(this.downloadColumnCount(), this.downloadCardGap())
+    .lanes(this.downloadColumnCount(), uiListGap())
     .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true, effectEdge: EffectEdge.START | EffectEdge.END })
     .cachedCount(GALLERY_THUMBNAIL_CACHE_COUNT, true)
     .scrollBar(BarState.Auto)
@@ -2262,8 +2267,8 @@ export struct DownloadScene {
     .id('download-reorder-viewport')
     .onDragMove((event: DragEvent) => { this.downloadReorder.move(event); })
     .onDrop((event: DragEvent) => { this.dropDownloadDrag(event); })
-    .columnsGap(this.downloadCardGap())
-    .rowsGap(this.downloadCardGap())
+    .columnsGap(uiListGap())
+    .rowsGap(uiListGap())
     .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true, effectEdge: EffectEdge.START | EffectEdge.END })
     .scrollBar(BarState.Auto)
     .width('100%')
@@ -2301,12 +2306,7 @@ export struct DownloadScene {
     const position: BrowsePosition = ehBrowsePositionStore.getDownloadPosition();
     let targetIndex = -1;
     if (position.anchorId.length > 0) {
-      for (let i = 0; i < this.visibleItems.length; i++) {
-        if (this.visibleItems[i].gid.toString() === position.anchorId) {
-          targetIndex = i;
-          break;
-        }
-      }
+      targetIndex = this.downloadPositions.get(Number(position.anchorId)) ?? -1;
     }
     if (targetIndex < 0) {
       targetIndex = Math.min(position.anchorIndex, this.visibleItems.length - 1);
@@ -2327,9 +2327,7 @@ export struct DownloadScene {
       if (targetIndex === position.anchorIndex && position.offset > 0) {
         this.downloadScroller.scrollTo({ xOffset: 0, yOffset: position.offset });
       } else if (localTarget > 0) {
-        const scrollIndex = galleryListMode() === 'Thumb' ? localTarget :
-          Math.floor(localTarget / Math.max(1, this.downloadColumnCount())) + 1;
-        this.downloadScroller.scrollToIndex(scrollIndex);
+        this.downloadScroll.toItem(localTarget);
       }
       setTimeout(() => {
         this.restoringDownloadBrowsePosition = false;

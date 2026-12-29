@@ -110,7 +110,7 @@ test('per-gallery .thumb cover persistence never touches page images and prefers
 
   // Verify thumbnail cache key isolates downloaded galleries from unkeyed online URL misses.
   assert.match(sharedSource, /function thumbnailDecodeCacheKey\(url: string, galleryGid: number = 0\): string/);
-  assert.match(sharedSource, /if \(galleryGid > 0 && ehDownloadStore\.getItem\(galleryGid\) !== null\)/);
+  assert.match(sharedSource, /if \(galleryGid > 0 && ehDownloadStore\.contains\(galleryGid\)\)/);
   assert.match(sharedSource, /export function cacheThumbnailImage\(url: string, onReady\?: \(path: string\) => void, onError\?: \(\) => void,\s*galleryGid: number = 0\): void/);
 });
 

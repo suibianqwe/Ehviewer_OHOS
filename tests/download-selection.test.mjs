@@ -31,6 +31,7 @@ function selectionModel() {
     'toggleDownloadSelection', 'selectAllVisibleDownloads']) {
     state[name] = Function('gid', block(download, 'private ' + name + '(')).bind(state);
   }
+  state.selectDownloadRange = Function('items', block(download, 'private selectDownloadRange(')).bind(state);
   return state;
 }
 
@@ -98,4 +99,14 @@ test('detail tag chips avoid per-chip system material and background blur', () =
   assert.match(chip, /\.backgroundColor\(this\.tagBackgroundColor\(\)\)/);
   assert.doesNotMatch(chip, /\.systemMaterial\(/);
   assert.doesNotMatch(chip, /\.backgroundEffect\(/);
+});
+
+test('selecting a page excludes other downloads and replaces previous selections', () => {
+  const state = selectionModel();
+  state.visibleItems = [{ gid: 3 }, { gid: 7 }, { gid: 8 }];
+  state.selectAllVisibleDownloads();
+  state.selectDownloadRange(state.visibleItems.slice(2));
+  assert.equal(state.downloadSelectionCount(), 1);
+  assert.equal(state.isDownloadSelected(8), true);
+  assert.equal(state.isDownloadSelected(3), false);
 });

@@ -216,3 +216,36 @@ test('preloadReaderPages uses a sliding worker pool so one slow page cannot stal
   resolvers.get(5)();
   await run;
 });
+
+test('delayed preview preserves force reload and ignores a previous gallery', async () => {
+  const method = extractMethod(read('components/ReaderHostScene.ets'), 'resolveReaderPreviewAndLoad');
+  const model = Function('return {' + method + '}')();
+  const loads = [];
+  Object.assign(model, { readerSceneActive: true, detail: { gid: 7 }, pageIndex: 2,
+    ensureReaderPreview: async index => ({ index }), loadReaderPage: (...args) => loads.push(args) });
+  model.resolveReaderPreviewAndLoad(2, true);
+  await Promise.resolve();
+  model.resolveReaderPreviewAndLoad(2, false);
+  model.detail.gid++;
+  await Promise.resolve();
+  assert.deepEqual(loads, [[{ index: 2 }, true]]);
+});
+
+test('reader limits a preload window and continues past a failed preview', async () => {
+  const method = extractMethod(read('components/ReaderHostScene.ets'), 'preloadReaderPages');
+  const model = Function('downloadThreadLimit', 'return {' + method + '}')(() => 8);
+  const started = [];
+  let active = 0, peak = 0;
+  Object.assign(model, { readerPreloadRevision: 0, detail: { gid: 7 }, readerSceneActive: true,
+    readerPreloadForwardCount: () => 10, readerTotalPages: () => 8, existingReaderPage: () => null,
+    preloadReaderPage: async index => {
+      started.push(index);
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      if (index === 1) throw new Error('failure');
+    } });
+  await model.preloadReaderPages(0);
+  assert.equal(peak, 3);
+  assert.deepEqual(started, [1, 2, 3, 4, 5, 6, 7]);
+});

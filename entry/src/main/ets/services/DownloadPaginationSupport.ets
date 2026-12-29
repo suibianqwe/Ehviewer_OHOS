@@ -25,6 +25,8 @@ export function isDownloadListPaginationPinned(): boolean {
 
 export function downloadPaginationTextZh(text: string): string {
   switch (text) {
+    case 'This page': return '本页';
+    case 'All results': return '全部结果';
     case 'Download list pagination': return '下载列表分页';
     case 'Galleries per page': return '每页画廊数量';
     case 'Number of downloaded galleries shown per page': return '分页模式下每页显示的已下载画廊数量';

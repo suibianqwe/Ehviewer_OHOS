@@ -2118,7 +2118,7 @@ export function persistDownloadedGalleryThumbQuietly(context: common.UIAbilityCo
 }
 
 function thumbnailDecodeCacheKey(url: string, galleryGid: number = 0): string {
-  if (galleryGid > 0 && ehDownloadStore.getItem(galleryGid) !== null) {
+  if (galleryGid > 0 && ehDownloadStore.contains(galleryGid)) {
     return 'download-thumb://' + galleryGid.toString();
   }
   return url.length > 0 ? url : (galleryGid > 0 ? 'download-thumb://' + galleryGid.toString() : '');
@@ -2129,11 +2129,8 @@ export function acquireThumbnailImage(url: string, galleryGid: number = 0): Gall
   return galleryThumbnailDecodeCache.acquire(key, () => loadThumbnailPath(url, galleryGid));
 }
 
-export function prefetchThumbnailImage(url: string, _galleryGid: number = 0): void {
-  if (url.length === 0) {
-    return;
-  }
-  galleryThumbnailDecodeCache.prefetch(url, () => loadThumbnailPath(url));
+export function prefetchThumbnailImage(url: string, galleryGid: number = 0): void {
+  cacheThumbnailImage(url, undefined, undefined, galleryGid);
 }
 
 // Prefetch includes asynchronous decoding, deduplicated before any disk lookup.

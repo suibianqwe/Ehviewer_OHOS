@@ -106,3 +106,26 @@ test('GalleryStatusBadges guards cloud-only filesystem scan behind configured do
   assert.match(deletion, /if \(!\/\^\\d\+\$\/\.test\(prefix\)\)/);
   assert.match(deletion, /return this\.directoryByGid\.get\(gid\) \?\? '';/);
 });
+
+test('download display positions track sorted results, page boundaries and removed entries without scanning cards', () => {
+  const source = read('components/DownloadScene.ets');
+  const methods = ['globalDownloadIndex', 'globalIndexForDownloadGid', 'updateDownloadPositions'].map(name => {
+    const start = source.indexOf('  private ' + name + '(');
+    assert.ok(start > 0);
+    return source.slice(start, source.indexOf('\n  }', start) + 4)
+      .replace('private ', '').replace(/: (?:number|void|DownloadInfo\[\])/g, '');
+  });
+  const model = Function('downloadPageStartOffset', 'return {' + methods.join(',') + '}')(
+    loadPaginationSupport().api.downloadPageStartOffset);
+  Object.assign(model, { downloadPositions: new Map(), downloadJumpPageIndex: 1, downloadPageSize: 25,
+    downloadPaginationEnabled: true, downloadListSource: { totalCount: () => 5 } });
+  const items = Array.from({ length: 30 }, (_, i) => ({ gid: 30 - i }));
+  model.updateDownloadPositions(items);
+  assert.equal(model.globalIndexForDownloadGid(1), 29);
+  assert.equal(model.globalIndexForDownloadGid(6), -1);
+  model.downloadPaginationEnabled = false;
+  model.updateDownloadPositions([{ gid: 6 }, { gid: 2 }]);
+  assert.equal(model.globalIndexForDownloadGid(6), 0);
+  assert.equal(model.globalIndexForDownloadGid(1), -1);
+  assert.match(read('shared/EhShared.ets'), /cacheThumbnailImage\(url, undefined, undefined, galleryGid\)/);
+});

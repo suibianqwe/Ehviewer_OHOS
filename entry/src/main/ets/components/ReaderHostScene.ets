@@ -303,9 +303,10 @@ export struct ReaderSessionScene {
     this.readerPreloadRevision++;
     saveGalleryReadPosition(this.detail.gid, preview.index, this.detail);
 
-    const cachedFromStore = (!forceReload && !this.hasReadyPageImage(existing)) ?
+    const existingReady = this.hasReadyPageImage(existing);
+    const cachedFromStore = (!forceReload && !existingReady) ?
       this.syncCachedPageForPreview(preview) : null;
-    let readyPage: GalleryPage | null = this.hasReadyPageImage(existing) ? existing :
+    let readyPage: GalleryPage | null = existingReady ? existing :
       (this.hasReadyPageImage(cachedFromStore) ? cachedFromStore : null);
     if (readyPage !== null && preview.imageUrl.length === 0 && !this.hasDownloadedSpreadSizesReady(preview.index)) {
       readyPage = null;
@@ -808,14 +809,16 @@ export struct ReaderSessionScene {
     const targets: number[] = [];
     for (let offset = 1; offset <= forwardCount; offset++) {
       const nextIndex = index + offset;
-      if (nextIndex < totalPages && !this.hasReadyPageImage(this.existingReaderPage(nextIndex))) {
+      if (nextIndex >= totalPages) break;
+      // Avoid synchronous filesystem probes across the whole window on every turn.
+      if (!this.existingReaderPage(nextIndex)?.cachedImagePath) {
         targets.push(nextIndex);
       }
     }
     if (targets.length === 0) {
       return;
     }
-    const workerCount = Math.min(targets.length, Math.max(1, downloadThreadLimit()));
+    const workerCount = Math.min(targets.length, 3, Math.max(1, downloadThreadLimit()));
     let cursor = 0;
     const worker = async (): Promise<void> => {
       while (cursor < targets.length) {
@@ -823,7 +826,11 @@ export struct ReaderSessionScene {
           return;
         }
         const targetIndex = targets[cursor++];
-        await this.preloadReaderPage(targetIndex, galleryId);
+        try {
+          await this.preloadReaderPage(targetIndex, galleryId);
+        } catch (_error) {
+          // A failed preview must not stop later pages from preloading.
+        }
       }
     };
     const workers: Promise<void>[] = [];
@@ -913,31 +920,26 @@ export struct ReaderSessionScene {
       this.requestReaderTranslationWindow(false);
     }
     const galleryId = this.detail.gid;
-    this.tryUseCloudPage(index).then((used: boolean) => {
-      if (used || !this.readerSceneActive || this.detail.gid !== galleryId) {
-        return;
+    this.tryUseCloudPage(index).catch(() => false).then((used: boolean) => {
+      if (!used && this.readerSceneActive && this.detail.gid === galleryId && this.pageIndex === index) {
+        this.resolveReaderPreviewAndLoad(index, forceReload);
       }
-      this.resolveReaderPreviewAndLoad(index);
-    }).catch(() => {
-      this.resolveReaderPreviewAndLoad(index);
     });
   }
 
-  private resolveReaderPreviewAndLoad(index: number): void {
+  private resolveReaderPreviewAndLoad(index: number, forceReload: boolean): void {
+    const galleryId = this.detail.gid;
     this.ensureReaderPreview(index, false).then((resolved: GalleryPreview | null) => {
+      if (!this.readerSceneActive || this.detail.gid !== galleryId || this.pageIndex !== index) return;
       if (resolved === null) {
-        if (this.pageIndex === index) {
-          this.statusText = 'Page URL is unavailable';
-          this.renderVersion++;
-          this.persistSession();
-        }
+        this.statusText = 'Page URL is unavailable';
+        this.renderVersion++;
+        this.persistSession();
         return;
       }
-      if (this.pageIndex === index) {
-        this.loadReaderPage(resolved);
-      }
+      this.loadReaderPage(resolved, forceReload);
     }).catch((error: Error) => {
-      if (this.pageIndex === index) {
+      if (this.readerSceneActive && this.detail.gid === galleryId && this.pageIndex === index) {
         this.statusText = 'Page URL load failed: ' + error.message;
         this.renderVersion++;
         this.persistSession();
