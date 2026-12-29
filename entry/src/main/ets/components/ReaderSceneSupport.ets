@@ -39,24 +39,63 @@ export function volumeKeyActionSubscription(supportsRelease: boolean): number {
 
 export class ReaderVolumeKeyRepeater {
   private heldKey: number = -1;
+  private heldPressedTime: number = -1;
   private lastStepAt: number = 0;
   private delayTimer: number = -1;
   private repeatTimer: number = -1;
+  private releasedKey: number = -1;
+  private releasedPressedTime: number = -1;
+  private releasedAt: number = 0;
+  private releasedHadDown: boolean = false;
 
   handleEvent(code: number, action: number, supportsRelease: boolean,
-    onStep: (keyCode: number, smooth: boolean) => void, now: number = Date.now()): void {
+    onStep: (keyCode: number, smooth: boolean) => void, now: number = Date.now(),
+    pressedTime: number = 0): void {
     if (action !== 1) {
-      if (action === 0 || code === this.heldKey) {
+      const wasHeld = code === this.heldKey;
+      if (supportsRelease && action === 2) {
+        const hadDown = wasHeld && (pressedTime <= 0 || this.heldPressedTime === pressedTime);
+        this.releasedKey = code;
+        this.releasedPressedTime = pressedTime;
+        this.releasedAt = now;
+        this.releasedHadDown = hadDown;
+        if (wasHeld) {
+          this.stop();
+        }
+        return;
+      }
+      if (action === 0 || wasHeld) {
+        if (action === 0) {
+          this.clearReleased();
+        }
         this.stop();
       }
       return;
     }
+    const matchesReleased = supportsRelease && this.releasedKey === code && (
+      pressedTime > 0 ? this.releasedPressedTime === pressedTime : now - this.releasedAt < 50
+    );
+    if (matchesReleased) {
+      if (this.releasedHadDown) {
+        // Ignore stale OS repeat DOWN flushed after UP for the same key press.
+        return;
+      }
+      // HarmonyOS MMI combo-key buffering can flush UP before DOWN on crisp short taps
+      // with the same pressedTime. Step once without arming the hold-repeat timer.
+      this.releasedHadDown = true;
+      this.stop();
+      this.lastStepAt = now;
+      onStep(code, true);
+      return;
+    }
+    this.clearReleased();
     const isRepeat = supportsRelease ?
       this.heldKey === code :
       this.heldKey === code && now - this.lastStepAt < READER_VOLUME_REPEAT_DELAY * 2;
     if (!isRepeat) {
       this.stop();
       this.heldKey = code;
+      this.heldPressedTime = pressedTime;
       this.lastStepAt = now;
       onStep(code, true);
       if (supportsRelease && this.heldKey === code) {
@@ -75,6 +114,14 @@ export class ReaderVolumeKeyRepeater {
   stop(): void {
     this.clearTimers();
     this.heldKey = -1;
+    this.heldPressedTime = -1;
+  }
+
+  private clearReleased(): void {
+    this.releasedKey = -1;
+    this.releasedPressedTime = -1;
+    this.releasedAt = 0;
+    this.releasedHadDown = false;
   }
 
   private clearTimers(): void {

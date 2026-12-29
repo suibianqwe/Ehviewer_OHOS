@@ -173,7 +173,46 @@ test('volume key repeater intercepts repeats and matches Android continuous pagi
   repeater.handleEvent(17, 1, false, (k, smooth) => steps.push([k, smooth]), 6500);
   assert.deepEqual(steps, [[17, true], [17, false], [17, false], [17, true]]);
 
+  // HarmonyOS MMI combo-key buffering can flush UP before DOWN with the same pressedTime on quick taps.
+  // The trailing DOWN must step once without arming the fallback repeat timer.
+  repeater.stop();
+  steps.length = 0;
+  const timersBeforeQuickTap = timeouts.length;
+  repeater.handleEvent(17, 2, true, (k, smooth) => steps.push([k, smooth]), 7000, 453647980742);
+  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 7001, 453647980742);
+  assert.deepEqual(steps, [[17, true]]);
+  assert.equal(timeouts.length, timersBeforeQuickTap, 'out-of-order UP-before-DOWN must not arm fallback repeat');
+
+  // A subsequent normal hold on the same key (new pressedTime) must still arm repeat and stop on UP.
+  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 7200, 453648200000);
+  assert.equal(timeouts.length, timersBeforeQuickTap + 1);
+  repeater.handleEvent(17, 2, true, (k, smooth) => steps.push([k, smooth]), 7400, 453648200000);
+  assert.equal(timeouts[timeouts.length - 1].cleared, true);
+
+  // An out-of-order quick tap on the opposite key stops any previously held key and steps once without repeat.
+  steps.length = 0;
+  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 8000, 453650000000);
+  const heldTimer = timeouts[timeouts.length - 1];
+  const timersBeforeOppositeTap = timeouts.length;
+  repeater.handleEvent(16, 2, true, (k, smooth) => steps.push([k, smooth]), 8100, 453659450345);
+  repeater.handleEvent(16, 1, true, (k, smooth) => steps.push([k, smooth]), 8100, 453659450345);
+  assert.equal(heldTimer.cleared, true);
+  assert.deepEqual(steps, [[17, true], [16, true]]);
+  assert.equal(timeouts.length, timersBeforeOppositeTap);
+
+  // A stale OS repeat DOWN flushed after UP for the same long-press pressedTime must be ignored
+  // (must neither step again nor arm a runaway fallback repeat timer).
+  steps.length = 0;
+  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 9000, 453660000000);
+  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 9240, 453660000000);
+  repeater.handleEvent(17, 2, true, (k, smooth) => steps.push([k, smooth]), 9480, 453660000000);
+  const timersAfterLongRelease = timeouts.length;
+  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 9485, 453660000000);
+  assert.deepEqual(steps, [[17, true], [17, false]]);
+  assert.equal(timeouts.length, timersAfterLongRelease, 'stale DOWN after UP must not arm fallback repeat');
+
   assert.match(source, /!this\.readerControlOverlayVisible\(\)/);
   assert.match(source, /this\.readerWindowFocused/);
   assert.match(source, /win\.on\('windowEvent'/);
+  assert.match(source, /event\.key\.pressedTime/);
 });

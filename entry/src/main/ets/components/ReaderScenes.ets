@@ -2002,7 +2002,7 @@ export struct ReaderScene {
         } else if (keyCode === KeyCode.KEYCODE_VOLUME_DOWN) {
           if (reversed) this.previousReaderPage(smooth); else this.nextReaderPage(smooth);
         }
-      });
+      }, Date.now(), event.key.pressedTime);
   }
 
   private readerControlOverlayVisible(): boolean {
