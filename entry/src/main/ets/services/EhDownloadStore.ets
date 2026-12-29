@@ -123,6 +123,7 @@ export class EhDownloadStore {
   private loadPromise: Promise<void> | null = null;
   private listeners: DownloadStoreSubscription[] = [];
   private pendingProgress: Map<number, DownloadInfo> = new Map();
+  private indexedItemCount: number = -1;
   private cachedItemIndexes: Map<number, number> = new Map();
   private notifyTimer: number = -1;
   private saveRevision: number = 0;
@@ -363,6 +364,7 @@ export class EhDownloadStore {
     if (!Array.isArray(items)) {
       return 0;
     }
+    const originalLength = this.items.length;
     let changed = 0;
     for (let i = 0; i < items.length; i++) {
       const raw = items[i];
@@ -387,7 +389,10 @@ export class EhDownloadStore {
         if (incoming.state !== DownloadState.Finish) {
           incoming.state = DownloadState.None;
         }
-        this.items.unshift(incoming);
+        // Append while merging to keep all existing positions valid.
+        this.cachedItemIndexes.set(incoming.gid, this.items.length);
+        this.items.push(incoming);
+        this.indexedItemCount = this.items.length;
         changed++;
         continue;
       }
@@ -406,6 +411,10 @@ export class EhDownloadStore {
         this.items[index] = incoming;
         changed++;
       }
+    }
+    if (this.items.length > originalLength) {
+      const additions = this.items.splice(originalLength);
+      this.items = additions.reverse().concat(this.items);
     }
     if (changed > 0) {
       this.notifyChanged();
@@ -807,20 +816,19 @@ export class EhDownloadStore {
   }
 
   private findIndex(gid: number): number {
-    const cached = this.cachedItemIndexes.get(gid);
-    if (cached !== undefined && cached < this.items.length && this.items[cached].gid === gid) {
-      return cached;
-    }
-    for (let i = 0; i < this.items.length; i++) {
-      if (this.items[i].gid === gid) {
-        this.cachedItemIndexes.set(gid, i);
-        return i;
+    if (this.indexedItemCount !== this.items.length || (this.items.length > 0 && this.cachedItemIndexes.size === 0)) {
+      this.cachedItemIndexes.clear();
+      // Preserve the first occurrence even for legacy imports with duplicate IDs.
+      for (let i = this.items.length - 1; i >= 0; i--) {
+        this.cachedItemIndexes.set(this.items[i].gid, i);
       }
+      this.indexedItemCount = this.items.length;
     }
-    return -1;
+    return this.cachedItemIndexes.get(gid) ?? -1;
   }
 
   private notifyChanged(): void {
+    this.indexedItemCount = -1;
     this.cachedItemIndexes.clear();
     if (this.notifyTimer >= 0) {
       clearTimeout(this.notifyTimer);

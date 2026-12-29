@@ -270,3 +270,16 @@ test('production worker dependencies stay UI-free and consumers avoid unnecessar
   assert.match(read('components/NavigationComponents.ets'), /downloadSummary = downloadQueueSummary\(items\);\s*\}, \(\) => \{\}\)/);
   assert.match(read('services/RemoteStorageSyncService.ets'), /this\.markDirty\(\);\s*\}, \(\) => \{\}\)/);
 });
+
+test('missing GIDs do not rescan 50k downloads after the first lookup', () => {
+  const { state } = createStore();
+  assert.equal(state.findIndex(90001), -1);
+  let reads = 0;
+  state.items = new Proxy(state.items, { get(target, key) {
+    if (key !== 'length') reads++;
+    return target[key];
+  } });
+  for (let i = 0; i < 500; i++) assert.equal(state.findIndex(90002 + i), -1);
+  assert.equal(reads, 0);
+  assert.equal(state.findIndex(50000), 49999);
+});
