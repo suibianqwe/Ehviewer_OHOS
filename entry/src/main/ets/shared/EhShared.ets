@@ -2105,15 +2105,26 @@ export function persistDownloadedGalleryThumbQuietly(context: common.UIAbilityCo
   }).catch(() => {});
 }
 
+function thumbnailDecodeCacheKey(url: string, galleryGid: number = 0): string {
+  if (galleryGid > 0 && ehDownloadStore.getItem(galleryGid) !== null) {
+    return 'download-thumb://' + galleryGid.toString();
+  }
+  return url.length > 0 ? url : (galleryGid > 0 ? 'download-thumb://' + galleryGid.toString() : '');
+}
+
 export function acquireThumbnailImage(url: string, galleryGid: number = 0): GalleryThumbnailLease {
-  const key = url.length > 0 ? url : (galleryGid > 0 ? 'download-thumb://' + galleryGid.toString() : '');
+  const key = thumbnailDecodeCacheKey(url, galleryGid);
   return galleryThumbnailDecodeCache.acquire(key, () => loadThumbnailPath(url, galleryGid));
 }
 
 // Prefetch includes asynchronous decoding, deduplicated before any disk lookup.
-export function cacheThumbnailImage(url: string, onReady?: (path: string) => void, onError?: () => void): void {
-  if (onReady === undefined && onError === undefined && url.length > 0) {
-    galleryThumbnailDecodeCache.prefetch(url, () => loadThumbnailPath(url));
+export function cacheThumbnailImage(url: string, onReady?: (path: string) => void, onError?: () => void,
+  galleryGid: number = 0): void {
+  if (onReady === undefined && onError === undefined) {
+    const key = thumbnailDecodeCacheKey(url, galleryGid);
+    if (key.length > 0) {
+      galleryThumbnailDecodeCache.prefetch(key, () => loadThumbnailPath(url, galleryGid));
+    }
     return;
   }
   const context = getAbilityContext();

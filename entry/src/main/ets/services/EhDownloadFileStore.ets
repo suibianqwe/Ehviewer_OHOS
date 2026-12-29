@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { util } from '@kit.ArkTS';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { GalleryDetail, GalleryInfo, GalleryPage, GalleryPreview, GalleryTagGroup } from '../model/GalleryModels';
@@ -119,13 +120,16 @@ const ANDROID_SPIDER_INFO_FILENAME: string = '.ehviewer';
 const OHOS_METADATA_FILENAME: string = '.ehviewer.json';
 export const GALLERY_THUMBNAIL_FILENAME: string = '.thumb';
 const GID_DIRECTORY_CACHE_TTL_MS: number = 30000;
+let atomicTempFileSequence: number = 0;
 
 export class EhDownloadFileStore {
   private gidDirectoryCache: Map<number, string> = new Map();
   private gidDirectoryCacheRoot: string = '';
   private gidDirectoryCacheTime: number = 0;
+  private gidDirectoryCacheGeneration: number = 0;
   private gidDirectoryScanPromise: Promise<void> | null = null;
   private inFlightThumbSaves: Set<string> = new Set();
+  private metadataWriteChains: Map<string, Promise<void>> = new Map();
   appDownloadRoot(context: common.UIAbilityContext): string {
     return context.filesDir + '/downloads';
   }
@@ -392,19 +396,41 @@ export class EhDownloadFileStore {
     if (directory.length === 0) {
       return false;
     }
-    let previous: GalleryMetadata | null = null;
+    return await this.runSerializedMetadataWrite(directory, async (): Promise<boolean> => {
+      let previous: GalleryMetadata | null = null;
+      try {
+        previous = parseMetadata(await fs.readText(directory + '/' + OHOS_METADATA_FILENAME));
+      } catch (_error) {
+      }
+      const metadata = buildMergedMetadata(gallery, previous);
+      try {
+        await writeTextFileAtomicAsync(directory + '/' + OHOS_METADATA_FILENAME, JSON.stringify(metadata));
+        await writeTextFileAtomicAsync(directory + '/' + ANDROID_SPIDER_INFO_FILENAME,
+          createAndroidSpiderInfoFromMetadata(metadata));
+        return true;
+      } catch (_error) {
+        return false;
+      }
+    });
+  }
+
+  private async runSerializedMetadataWrite<T>(directory: string, task: () => Promise<T>): Promise<T> {
+    const key = normalizePath(directory);
+    const previous = this.metadataWriteChains.get(key) ?? Promise.resolve();
+    let releaseLock: () => void = () => {};
+    const current = new Promise<void>((resolve: () => void) => {
+      releaseLock = resolve;
+    });
+    const chained = previous.then(() => current);
+    this.metadataWriteChains.set(key, chained);
+    await previous;
     try {
-      previous = parseMetadata(await fs.readText(directory + '/' + OHOS_METADATA_FILENAME));
-    } catch (_error) {
-    }
-    const metadata = buildMergedMetadata(gallery, previous);
-    try {
-      await writeTextFileAtomicAsync(directory + '/' + OHOS_METADATA_FILENAME, JSON.stringify(metadata));
-      await writeTextFileAtomicAsync(directory + '/' + ANDROID_SPIDER_INFO_FILENAME,
-        createAndroidSpiderInfoFromMetadata(metadata));
-      return true;
-    } catch (_error) {
-      return false;
+      return await task();
+    } finally {
+      releaseLock();
+      if (this.metadataWriteChains.get(key) === chained) {
+        this.metadataWriteChains.delete(key);
+      }
     }
   }
 
@@ -437,7 +463,8 @@ export class EhDownloadFileStore {
       return '';
     }
     this.inFlightThumbSaves.add(target);
-    const temporary = target + '.tmp.' + Date.now().toString();
+    atomicTempFileSequence++;
+    const temporary = target + '.tmp.' + Date.now().toString() + '.' + atomicTempFileSequence.toString();
     try {
       await fs.copyFile(sourcePath, temporary);
       if (!await isUsableFileAsync(temporary)) {
@@ -491,9 +518,11 @@ export class EhDownloadFileStore {
   }
 
   private invalidateDirectoryCache(): void {
+    this.gidDirectoryCacheGeneration++;
     this.gidDirectoryCache.clear();
     this.gidDirectoryCacheRoot = '';
     this.gidDirectoryCacheTime = 0;
+    this.gidDirectoryScanPromise = null;
   }
 
   private recordDirectoryCacheEntry(gid: number, directory: string): void {
@@ -507,7 +536,8 @@ export class EhDownloadFileStore {
       return this.gidDirectoryScanPromise;
     }
     this.gidDirectoryCacheRoot = root;
-    const scan: Promise<void> = this.scanDirectoryCacheNowAsync(root);
+    const generation = this.gidDirectoryCacheGeneration;
+    const scan: Promise<void> = this.scanDirectoryCacheNowAsync(root, generation);
     this.gidDirectoryScanPromise = scan;
     return scan.finally(() => {
       if (this.gidDirectoryScanPromise === scan) {
@@ -516,7 +546,7 @@ export class EhDownloadFileStore {
     });
   }
 
-  private async scanDirectoryCacheNowAsync(root: string): Promise<void> {
+  private async scanDirectoryCacheNowAsync(root: string, generation: number): Promise<void> {
     const next: Map<number, string> = new Map();
     try {
       const names = await fs.listFile(root);
@@ -526,17 +556,27 @@ export class EhDownloadFileStore {
         if (dash <= 0) {
           continue;
         }
-        const gid = Number.parseInt(name.substring(0, dash), 10);
+        const prefix = name.substring(0, dash);
+        if (!/^\d+$/.test(prefix)) {
+          continue;
+        }
+        const gid = Number.parseInt(prefix, 10);
         if (!Number.isSafeInteger(gid) || gid <= 0) {
           continue;
         }
         const fullPath = root + '/' + name;
+        if (!await isDirectoryAsync(fullPath)) {
+          continue;
+        }
         const existing = next.get(gid);
         if (existing === undefined || fullPath.length > existing.length) {
           next.set(gid, fullPath);
         }
       }
     } catch (_error) {
+    }
+    if (this.gidDirectoryCacheGeneration !== generation || this.gidDirectoryCacheRoot !== root) {
+      return;
     }
     this.gidDirectoryCache = next;
     this.gidDirectoryCacheRoot = root;
@@ -1920,11 +1960,29 @@ async function isUsableFileAsync(path: string): Promise<boolean> {
 }
 
 async function writeTextFileAtomicAsync(path: string, value: string): Promise<void> {
-  const temporary = path + '.tmp.' + Date.now().toString();
+  atomicTempFileSequence++;
+  const temporary = path + '.tmp.' + Date.now().toString() + '.' + atomicTempFileSequence.toString();
   let file: fs.File | undefined = undefined;
   try {
     file = await fs.open(temporary, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);
-    await fs.write(file.fd, value);
+    const encoder = new util.TextEncoder();
+    for (let start = 0; start < value.length;) {
+      let end = Math.min(value.length, start + 32768);
+      if (end < value.length && /[\uD800-\uDBFF]/.test(value.charAt(end - 1))) {
+        end--;
+      }
+      const bytes = encoder.encodeInto(value.substring(start, end));
+      let written = 0;
+      while (written < bytes.byteLength) {
+        const chunk = written === 0 ? bytes.buffer : bytes.buffer.slice(written);
+        const count = await fs.write(file.fd, chunk);
+        if (count <= 0 || count > chunk.byteLength) {
+          throw new Error('Incomplete atomic metadata write');
+        }
+        written += count;
+      }
+      start = end;
+    }
     await fs.close(file);
     file = undefined;
     await fs.rename(temporary, path);

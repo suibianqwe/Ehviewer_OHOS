@@ -107,4 +107,73 @@ test('per-gallery .thumb cover persistence never touches page images and prefers
   assert.match(read('services/EhDownloadManager.ets'), /persistDownloadedGalleryThumbQuietly\(context, detail, downloadDirectory\)/);
   assert.match(read('services/GalleryDetailSupport.ets'), /persistDownloadedGalleryThumbQuietly\(context, detail, item\.archiveUri\)/);
   assert.match(read('services/DownloadMetadataRestore.ets'), /persistDownloadedGalleryThumbQuietly\(context, gallery, restored\[i\]\.directory\)/);
+
+  // Verify thumbnail cache key isolates downloaded galleries from unkeyed online URL misses.
+  assert.match(sharedSource, /function thumbnailDecodeCacheKey\(url: string, galleryGid: number = 0\): string/);
+  assert.match(sharedSource, /if \(galleryGid > 0 && ehDownloadStore\.getItem\(galleryGid\) !== null\)/);
+  assert.match(sharedSource, /export function cacheThumbnailImage\(url: string, onReady\?: \(path: string\) => void, onError\?: \(\) => void,\s*galleryGid: number = 0\): void/);
+});
+
+test('writeTextFileAtomicAsync handles short writes and cleans up temporary file on failure', async () => {
+  const source = read('services/EhDownloadFileStore.ets');
+  const start = source.indexOf('async function writeTextFileAtomicAsync(');
+  const end = source.indexOf('\n}\n', start);
+  assert.ok(start > 0 && end > start);
+  const fnCode = source.slice(start, end + 2)
+    .replace(/: (?:fs\.File \| undefined|string|void|number)\b/g, '')
+    .replace(/: Promise<void>/g, '');
+
+  const files = new Map();
+  const unlinked = [];
+  let maxChunk = 5;
+  let failWrite = false;
+  const openFds = new Map();
+  let nextFd = 1;
+  const mockFs = {
+    OpenMode: { CREATE: 1, TRUNC: 2, READ_WRITE: 4 },
+    async open(path) {
+      const fd = nextFd++;
+      openFds.set(fd, { path, chunks: [] });
+      return { fd };
+    },
+    async write(fd, buf) {
+      if (failWrite) return 0;
+      const bytes = new Uint8Array(buf);
+      const take = Math.min(maxChunk, bytes.byteLength);
+      openFds.get(fd).chunks.push(Buffer.from(bytes.slice(0, take)));
+      return take;
+    },
+    async close(file) {
+      const entry = openFds.get(file.fd);
+      if (entry) {
+        files.set(entry.path, Buffer.concat(entry.chunks).toString('utf8'));
+        openFds.delete(file.fd);
+      }
+    },
+    async rename(from, to) {
+      files.set(to, files.get(from));
+      files.delete(from);
+    },
+    async unlink(path) {
+      unlinked.push(path);
+      files.delete(path);
+    }
+  };
+  const mockUtil = { TextEncoder: class { encodeInto(str) { return new TextEncoder().encode(str); } } };
+  const writeAtomic = Function('fs', 'util', 'let atomicTempFileSequence = 0;\n' + fnCode + '\nreturn writeTextFileAtomicAsync;')(mockFs, mockUtil);
+
+  const payload = JSON.stringify({ title: '测试中文🙂', size: '12.3 MiB' });
+  await writeAtomic('/dir/.ehviewer.json', payload);
+  assert.equal(files.get('/dir/.ehviewer.json'), payload);
+  assert.equal(unlinked.length, 0);
+
+  failWrite = true;
+  await assert.rejects(() => writeAtomic('/dir/.ehviewer.json', '{"broken":true}'));
+  assert.equal(files.get('/dir/.ehviewer.json'), payload, 'failed write must preserve previous committed file');
+  assert.equal(unlinked.length, 1, 'failed write must unlink temporary file');
+
+  // Also verify metadata write serialization and strict GID directory prefix matching exist.
+  assert.match(source, /private async runSerializedMetadataWrite<T>\(/);
+  assert.match(source, /if \(!\/\^\\d\+\$\/\.test\(prefix\)\)/);
+  assert.match(source, /if \(this\.gidDirectoryCacheGeneration !== generation \|\| this\.gidDirectoryCacheRoot !== root\)/);
 });
