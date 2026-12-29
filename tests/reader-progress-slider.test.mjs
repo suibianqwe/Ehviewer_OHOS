@@ -102,7 +102,7 @@ test('volume key repeater intercepts repeats and matches Android continuous pagi
     .replace(/\bexport |\bprivate /g, '')
     .replace(/:\s*\([^)]*\)\s*=>\s*void/g, '')
     .replace(/ as number/g, '')
-    .replace(/: (?:number|boolean|void)\b/g, '');
+    .replace(/: (?:number|boolean|void)\b(?:\[\])?/g, '');
   const timeouts = [];
   const intervals = [];
   let nextTimerId = 1;
@@ -210,6 +210,26 @@ test('volume key repeater intercepts repeats and matches Android continuous pagi
   repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 9485, 453660000000);
   assert.deepEqual(steps, [[17, true], [17, false]]);
   assert.equal(timeouts.length, timersAfterLongRelease, 'stale DOWN after UP must not arm fallback repeat');
+
+  // Cross-key out-of-order UP(A,T1)->UP(B,T2)->DOWN(A,T1)->DOWN(B,T2) must not clobber A or arm runaway repeat.
+  repeater.stop();
+  steps.length = 0;
+  const timersBeforeCrossOut = timeouts.length;
+  repeater.handleEvent(17, 2, true, (k, smooth) => steps.push([k, smooth]), 11000, 453670000001);
+  repeater.handleEvent(16, 2, true, (k, smooth) => steps.push([k, smooth]), 11002, 453670000002);
+  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 11003, 453670000001);
+  repeater.handleEvent(16, 1, true, (k, smooth) => steps.push([k, smooth]), 11004, 453670000002);
+  assert.deepEqual(steps, [[17, true], [16, true]]);
+  assert.equal(timeouts.length, timersBeforeCrossOut, 'cross-key out-of-order taps must not arm fallback repeat');
+
+  // Same-key double out-of-order UP(A,T1)->UP(A,T2)->DOWN(A,T1)->DOWN(A,T2) must fire both short steps without repeat.
+  steps.length = 0;
+  repeater.handleEvent(17, 2, true, (k, smooth) => steps.push([k, smooth]), 12000, 453680000001);
+  repeater.handleEvent(17, 2, true, (k, smooth) => steps.push([k, smooth]), 12005, 453680000002);
+  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 12006, 453680000001);
+  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 12007, 453680000002);
+  assert.deepEqual(steps, [[17, true], [17, true]]);
+  assert.equal(timeouts.length, timersBeforeCrossOut, 'double out-of-order taps must not arm fallback repeat');
 
   assert.match(source, /!this\.readerControlOverlayVisible\(\)/);
   assert.match(source, /this\.readerWindowFocused/);

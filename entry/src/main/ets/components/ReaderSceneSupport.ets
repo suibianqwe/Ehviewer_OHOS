@@ -43,52 +43,38 @@ export class ReaderVolumeKeyRepeater {
   private lastStepAt: number = 0;
   private delayTimer: number = -1;
   private repeatTimer: number = -1;
-  private releasedKey: number = -1;
-  private releasedPressedTime: number = -1;
-  private releasedAt: number = 0;
-  private releasedHadDown: boolean = false;
+  private releasedKeys: number[] = [];
+  private releasedTimes: number[] = [];
+  private releasedAt: number[] = [];
+  private releasedDown: boolean[] = [];
 
   handleEvent(code: number, action: number, supportsRelease: boolean,
     onStep: (keyCode: number, smooth: boolean) => void, now: number = Date.now(),
     pressedTime: number = 0): void {
+    this.pruneReleases(now);
     if (action !== 1) {
       const wasHeld = code === this.heldKey;
       if (supportsRelease && action === 2) {
         const hadDown = wasHeld && (pressedTime <= 0 || this.heldPressedTime === pressedTime);
-        this.releasedKey = code;
-        this.releasedPressedTime = pressedTime;
-        this.releasedAt = now;
-        this.releasedHadDown = hadDown;
-        if (wasHeld) {
-          this.stop();
-        }
+        this.recordRelease(code, pressedTime, now, hadDown);
+        if (wasHeld) this.stop();
         return;
       }
       if (action === 0 || wasHeld) {
-        if (action === 0) {
-          this.clearReleased();
-        }
+        if (action === 0) this.clearReleased();
         this.stop();
       }
       return;
     }
-    const matchesReleased = supportsRelease && this.releasedKey === code && (
-      pressedTime > 0 ? this.releasedPressedTime === pressedTime : now - this.releasedAt < 50
-    );
-    if (matchesReleased) {
-      if (this.releasedHadDown) {
-        // Ignore stale OS repeat DOWN flushed after UP for the same key press.
-        return;
-      }
-      // HarmonyOS MMI combo-key buffering can flush UP before DOWN on crisp short taps
-      // with the same pressedTime. Step once without arming the hold-repeat timer.
-      this.releasedHadDown = true;
+    const releaseIdx = supportsRelease ? this.findPendingRelease(code, pressedTime, now) : -1;
+    if (releaseIdx >= 0) {
+      if (this.releasedDown[releaseIdx]) return;
+      this.releasedDown[releaseIdx] = true;
       this.stop();
       this.lastStepAt = now;
       onStep(code, true);
       return;
     }
-    this.clearReleased();
     const isRepeat = supportsRelease ?
       this.heldKey === code :
       this.heldKey === code && now - this.lastStepAt < READER_VOLUME_REPEAT_DELAY * 2;
@@ -98,15 +84,11 @@ export class ReaderVolumeKeyRepeater {
       this.heldPressedTime = pressedTime;
       this.lastStepAt = now;
       onStep(code, true);
-      if (supportsRelease && this.heldKey === code) {
-        this.scheduleFallbackRepeat(code, onStep);
-      }
+      if (supportsRelease && this.heldKey === code) this.scheduleFallbackRepeat(code, onStep);
       return;
     }
     this.clearTimers();
-    if (now - this.lastStepAt < READER_VOLUME_REPEAT_INTERVAL) {
-      return;
-    }
+    if (now - this.lastStepAt < READER_VOLUME_REPEAT_INTERVAL) return;
     this.lastStepAt = now;
     onStep(code, false);
   }
@@ -117,41 +99,61 @@ export class ReaderVolumeKeyRepeater {
     this.heldPressedTime = -1;
   }
 
+  private recordRelease(code: number, pressedTime: number, now: number, hadDown: boolean): void {
+    if (this.releasedKeys.length >= 8) this.shiftRelease();
+    this.releasedKeys.push(code);
+    this.releasedTimes.push(pressedTime);
+    this.releasedAt.push(now);
+    this.releasedDown.push(hadDown);
+  }
+
+  private findPendingRelease(code: number, pressedTime: number, now: number): number {
+    let consumedFallback = -1;
+    for (let i = 0; i < this.releasedKeys.length; i++) {
+      if (this.releasedKeys[i] !== code) continue;
+      const matched = pressedTime > 0 ?
+        this.releasedTimes[i] === pressedTime :
+        (this.releasedTimes[i] <= 0 && now - this.releasedAt[i] < 50);
+      if (!matched) continue;
+      if (!this.releasedDown[i]) return i;
+      consumedFallback = i;
+    }
+    return consumedFallback;
+  }
+
+  private shiftRelease(): void {
+    this.releasedKeys.shift();
+    this.releasedTimes.shift();
+    this.releasedAt.shift();
+    this.releasedDown.shift();
+  }
+
+  private pruneReleases(now: number): void {
+    while (this.releasedAt.length > 0 && now - this.releasedAt[0] > 500) this.shiftRelease();
+  }
+
   private clearReleased(): void {
-    this.releasedKey = -1;
-    this.releasedPressedTime = -1;
-    this.releasedAt = 0;
-    this.releasedHadDown = false;
+    this.releasedKeys = [];
+    this.releasedTimes = [];
+    this.releasedAt = [];
+    this.releasedDown = [];
   }
 
   private clearTimers(): void {
-    if (this.delayTimer !== -1) {
-      clearTimeout(this.delayTimer);
-      this.delayTimer = -1;
-    }
-    if (this.repeatTimer !== -1) {
-      clearInterval(this.repeatTimer);
-      this.repeatTimer = -1;
-    }
+    if (this.delayTimer !== -1) { clearTimeout(this.delayTimer); this.delayTimer = -1; }
+    if (this.repeatTimer !== -1) { clearInterval(this.repeatTimer); this.repeatTimer = -1; }
   }
 
   private scheduleFallbackRepeat(code: number, onStep: (keyCode: number, smooth: boolean) => void): void {
     this.clearTimers();
     this.delayTimer = setTimeout(() => {
       this.delayTimer = -1;
-      if (this.heldKey !== code) {
-        return;
-      }
+      if (this.heldKey !== code) return;
       this.lastStepAt = Date.now();
       onStep(code, false);
-      if (this.heldKey !== code) {
-        return;
-      }
+      if (this.heldKey !== code) return;
       this.repeatTimer = setInterval(() => {
-        if (this.heldKey !== code) {
-          this.stop();
-          return;
-        }
+        if (this.heldKey !== code) { this.stop(); return; }
         this.lastStepAt = Date.now();
         onStep(code, false);
       }, READER_VOLUME_REPEAT_INTERVAL) as number;
@@ -198,10 +200,7 @@ export class ReaderProcessedImageLease {
   adjustmentKey: string = '';
 
   release(): void {
-    if (this.hdrKey.length > 0) {
-      readerHdrService.release(this.hdrKey);
-      this.hdrKey = '';
-    }
+    if (this.hdrKey.length > 0) { readerHdrService.release(this.hdrKey); this.hdrKey = ''; }
     if (this.superResolutionKey.length > 0) {
       readerSuperResolutionService.release(this.superResolutionKey);
       this.superResolutionKey = '';
@@ -220,32 +219,19 @@ export struct ReaderPairedTransformViewport {
   @BuilderParam content: () => void = this.EmptyContent;
 
   @Builder
-  private EmptyContent() {
-  }
+  private EmptyContent() {}
 
   build() {
-    Stack({ alignContent: Alignment.Center }) {
-      this.content()
-    }
-    .scale({
-      x: this.model.currentScale,
-      y: this.model.currentScale,
-      centerX: '50%',
-      centerY: '50%'
-    })
-    .translate({
-      x: this.model.currentOffsetX,
-      y: this.model.currentOffsetY
-    })
+    Stack({ alignContent: Alignment.Center }) { this.content() }
+      .scale({ x: this.model.currentScale, y: this.model.currentScale, centerX: '50%', centerY: '50%' })
+      .translate({ x: this.model.currentOffsetX, y: this.model.currentOffsetY })
   }
 }
 export function usableReaderLocalPath(path: string): string {
-  if (path.length === 0 || path.endsWith('.part')) {
-    return '';
-  }
+  if (path.length === 0 || path.endsWith('.part')) return '';
   try {
     return fs.statSync(path).size > 0 ? path : '';
-  } catch (error) {
+  } catch (_error) {
     return '';
   }
 }
