@@ -5,6 +5,7 @@ import { ehHistoryStore } from '../services/EhHistoryStore';
 import { GALLERY_STATUS_REVISION_KEY, galleryStatusStore } from '../services/GalleryStatusStore';
 import { galleryRatingColor } from '../services/GalleryRatingSupport';
 import { remoteStorageDownloadDeletionService } from '../services/RemoteStorageDownloadDeletionService';
+import { cloudGalleryPageService } from '../services/CloudGalleryPageService';
 import { ehTagTranslationStore } from '../services/EhTagTranslationStore';
 import {
   acquireThumbnailImage,
@@ -969,7 +970,7 @@ struct GalleryStatusBadges {
   }
 
   private isCloudOnly(): boolean {
-    if (this.statusRevision < 0 || !this.hasDownload()) {
+    if (this.statusRevision < 0 || !this.hasDownload() || !cloudGalleryPageService.hasDownloadsProfile()) {
       return false;
     }
     const context = getAbilityContext();

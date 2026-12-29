@@ -2058,6 +2058,13 @@ export function acquireThumbnailImage(url: string): GalleryThumbnailLease {
   return galleryThumbnailDecodeCache.acquire(url, () => loadThumbnailPath(url));
 }
 
+export function prefetchThumbnailImage(url: string, _galleryGid: number = 0): void {
+  if (url.length === 0) {
+    return;
+  }
+  galleryThumbnailDecodeCache.prefetch(url, () => loadThumbnailPath(url));
+}
+
 // Prefetch includes asynchronous decoding, deduplicated before any disk lookup.
 export function cacheThumbnailImage(url: string, onReady?: (path: string) => void, onError?: () => void): void {
   if (onReady === undefined && onError === undefined && url.length > 0) {
