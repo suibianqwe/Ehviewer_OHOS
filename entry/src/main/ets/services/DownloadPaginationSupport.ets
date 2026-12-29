@@ -1,3 +1,4 @@
+import { DownloadInfo } from './EhDownloadStore';
 import { ehSettingsStore } from './EhSettingsStore';
 
 export const DOWNLOAD_LIST_PAGINATION_KEY: string = 'download_list_pagination';
@@ -24,12 +25,19 @@ export function isDownloadListPaginationPinned(): boolean {
 
 export function downloadPaginationTextZh(text: string): string {
   switch (text) {
+    case 'Download list pagination': return '下载列表分页';
     case 'Galleries per page': return '每页画廊数量';
     case 'Number of downloaded galleries shown per page': return '分页模式下每页显示的已下载画廊数量';
     case 'Pin pagination bar': return '常驻底部分页栏';
     case 'Keep download pagination controls visible at the bottom': return '非处于列表底部时也在底部持续悬浮显示分页按钮';
     default: return '';
   }
+}
+
+export function downloadCardLazyKey(item: DownloadInfo): string {
+  const thumb = item.thumb === undefined ? '' : item.thumb;
+  const label = item.label === undefined ? '' : item.label;
+  return item.gid.toString() + ':' + item.state.toString() + ':' + item.title + ':' + thumb + ':' + label;
 }
 
 export function downloadListPageSize(): number {

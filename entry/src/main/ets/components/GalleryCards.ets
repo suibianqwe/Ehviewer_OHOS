@@ -5,6 +5,7 @@ import { ehHistoryStore } from '../services/EhHistoryStore';
 import { GALLERY_STATUS_REVISION_KEY, galleryStatusStore } from '../services/GalleryStatusStore';
 import { galleryRatingColor } from '../services/GalleryRatingSupport';
 import { remoteStorageDownloadDeletionService } from '../services/RemoteStorageDownloadDeletionService';
+import { REMOTE_STORAGE_REVISION_KEY } from '../services/RemoteStorageProfiles';
 import { cloudGalleryPageService } from '../services/CloudGalleryPageService';
 import { ehTagTranslationStore } from '../services/EhTagTranslationStore';
 import {
@@ -963,6 +964,7 @@ export struct GalleryThumbCard {
 struct GalleryStatusBadges {
   @Prop gallery: GalleryInfo = createEmptyGallery();
   @StorageProp(GALLERY_STATUS_REVISION_KEY) statusRevision: number = 0;
+  @StorageProp(REMOTE_STORAGE_REVISION_KEY) remoteStorageRevision: number = 0;
   @StorageProp(LANGUAGE_REVISION_KEY) languageRevision: number = 0;
 
   private hasDownload(): boolean {
@@ -970,7 +972,8 @@ struct GalleryStatusBadges {
   }
 
   private isCloudOnly(): boolean {
-    if (this.statusRevision < 0 || !this.hasDownload() || !cloudGalleryPageService.hasDownloadsProfile()) {
+    if (this.statusRevision < 0 || this.remoteStorageRevision < 0 || !this.hasDownload() ||
+      !cloudGalleryPageService.hasDownloadsProfile()) {
       return false;
     }
     const context = getAbilityContext();

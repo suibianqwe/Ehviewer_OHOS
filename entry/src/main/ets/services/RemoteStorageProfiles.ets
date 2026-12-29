@@ -167,6 +167,7 @@ export class RemoteStorageProfileStore {
     const raw = await prefs.get(PROFILES_KEY, '[]');
     this.items = parseRemoteStorageProfiles(typeof raw === 'string' ? raw : '[]');
     this.loaded = true;
+    this.notifyChanged();
   }
 
   getProfiles(): RemoteStorageProfile[] {

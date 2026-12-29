@@ -262,7 +262,11 @@ export class RemoteStorageDownloadDeletionService {
         for (let i = 0; i < names.length; i++) {
           const dash = names[i].indexOf('-');
           if (dash > 0) {
-            const parsedGid = Number.parseInt(names[i].substring(0, dash), 10);
+            const prefix = names[i].substring(0, dash);
+            if (!/^\d+$/.test(prefix)) {
+              continue;
+            }
+            const parsedGid = Number.parseInt(prefix, 10);
             if (Number.isSafeInteger(parsedGid) && parsedGid > 0 && !next.has(parsedGid)) {
               next.set(parsedGid, names[i]);
             }

@@ -48,7 +48,7 @@ import { unifiedDataChannel } from '@kit.ArkData';
 import { DownloadReorderController } from '../services/DownloadReorderController';
 import { applyDownloadProgressUpdates, DownloadListProjection } from '../services/DownloadListProjection';
 import {
-  clampDownloadPageIndex, downloadListPageSize, downloadPageStartOffset, downloadTotalPages,
+  clampDownloadPageIndex, downloadCardLazyKey, downloadListPageSize, downloadPageStartOffset, downloadTotalPages,
   isDownloadListPaginationEnabled, isDownloadListPaginationPinned, sliceDownloadPage,
 } from '../services/DownloadPaginationSupport';
 import { ArrayDataSource } from '../shared/ListDataSource';
@@ -1127,12 +1127,23 @@ export struct DownloadScene {
     this.updateDownloadKeyword(suggestion.query);
   }
 
+  private showPinnedDownloadPaginationBar(): boolean {
+    return this.downloadPaginationEnabled && this.downloadPaginationPinned && this.downloadJumpTotalPages() > 1;
+  }
+
   private downloadJumpTotalPages(): number {
     return downloadTotalPages(this.visibleItems.length, this.downloadPageSize);
   }
 
   private globalDownloadIndex(localIndex: number): number {
     return downloadPageStartOffset(this.downloadJumpPageIndex, this.downloadPageSize, this.downloadPaginationEnabled) + localIndex;
+  }
+
+  private globalIndexForDownloadGid(gid: number): number {
+    for (let i = 0; i < this.downloadListSource.totalCount(); i++) {
+      if (this.downloadListSource.getData(i).gid === gid) return this.globalDownloadIndex(i);
+    }
+    return -1;
   }
 
   private syncDownloadListSource(resetPage: boolean = false): void {
@@ -1143,6 +1154,11 @@ export struct DownloadScene {
     this.downloadJumpPageIndex = nextPage;
     this.downloadJumpDraft = (nextPage + 1).toString();
     const pageItems = sliceDownloadPage(this.visibleItems, nextPage, this.downloadPageSize, this.downloadPaginationEnabled);
+    this.translationVisibleItems = [];
+    this.translationVisibleStart = -1;
+    this.translationVisibleEnd = -1;
+    this.downloadFirstVisibleIndex = pageItems.length > 0 ?
+      downloadPageStartOffset(nextPage, this.downloadPageSize, this.downloadPaginationEnabled) : 0;
     this.downloadListSource.setItems(pageItems);
     this.prefetchDownloadThumbnailRange(0, Math.min(pageItems.length - 1, GALLERY_THUMBNAIL_CACHE_COUNT));
   }
@@ -1187,31 +1203,20 @@ export struct DownloadScene {
   }
 
   private openDownloadJumpPanel(): void {
-    if (this.downloadJumpTotalPages() <= 1) {
-      this.statusText = 'No other page to jump to';
-      return;
-    }
+    if (this.downloadJumpTotalPages() <= 1) { this.statusText = 'No other page to jump to'; return; }
     this.downloadActionsExpanded = false;
     this.syncDownloadJumpDraft();
     this.downloadJumpPanelVisible = true;
   }
 
-  private closeDownloadJumpPanel(): void {
-    this.downloadJumpPanelVisible = false;
-  }
+  private closeDownloadJumpPanel(): void { this.downloadJumpPanelVisible = false; }
 
   private submitDownloadJump(): void {
     const parsed = Number.parseInt(this.downloadJumpDraft);
     const total = this.downloadJumpTotalPages();
-    if (Number.isNaN(parsed) || parsed <= 0 || total <= 0) {
-      this.syncDownloadJumpDraft();
-      return;
-    }
+    if (Number.isNaN(parsed) || parsed <= 0 || total <= 0) { this.syncDownloadJumpDraft(); return; }
     const targetPage = Math.max(1, Math.min(parsed, total));
-    if (this.downloadPaginationEnabled) {
-      this.goToDownloadPage(targetPage - 1);
-      return;
-    }
+    if (this.downloadPaginationEnabled) { this.goToDownloadPage(targetPage - 1); return; }
     const targetItemIndex = (targetPage - 1) * this.downloadPageSize;
     const scrollIndex = galleryListMode() === 'Thumb' ? targetItemIndex :
       Math.floor(targetItemIndex / Math.max(1, this.downloadColumnCount())) + 1;
@@ -1690,7 +1695,6 @@ export struct DownloadScene {
   }
 
   private async ensurePublicDownloadAccess(context: common.UIAbilityContext): Promise<boolean> {
-    await activatePersistedDownloadFolder(context);
     if (ehDownloadFileStore.canUseLocation(context, DOWNLOAD_LOCATION_DOWNLOADS)) {
       return true;
     }
@@ -2157,17 +2161,12 @@ export struct DownloadScene {
 
   @Builder
   private downloadListEdgeSpacer() {
-    Row()
-      .width('100%')
-      .height(this.downloadCardGap())
-      .backgroundColor(themePageBackground())
+    Row().width('100%').height(this.downloadCardGap()).backgroundColor(themePageBackground())
   }
 
   @Builder
   private downloadListTopPlaceholder() {
-    Row()
-      .width('100%')
-      .height(this.downloadContentStartOffset())
+    Row().width('100%').height(this.downloadContentStartOffset())
   }
 
   @Builder
@@ -2183,9 +2182,7 @@ export struct DownloadScene {
           onJump: () => { this.openDownloadJumpPanel(); }
         })
       }
-    } else {
-      this.downloadListEdgeSpacer()
-    }
+    } else { this.downloadListEdgeSpacer() }
   }
 
   @Builder
@@ -2200,11 +2197,12 @@ export struct DownloadScene {
           .reuseId('download-card-item')
           .onVisibleAreaChange([0.0, 0.01], (visible: boolean, _ratio: number) => {
             this.downloadReorder.markVisible(item.gid, visible);
-            this.updateVisibleTranslationItem(this.globalDownloadIndex(index), visible);
+            const globalIndex = this.globalIndexForDownloadGid(item.gid);
+            if (globalIndex >= 0) this.updateVisibleTranslationItem(globalIndex, visible);
           })
           .animation({ duration: 220, curve: Curve.EaseOut })
           .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: Curve.EaseInOut }))
-        }, (item: DownloadInfo) => item.gid.toString())
+        }, (item: DownloadInfo) => downloadCardLazyKey(item))
       }
     }
     .width('100%')
@@ -2253,11 +2251,12 @@ export struct DownloadScene {
         .reuseId('download-thumb-flow-item')
         .onVisibleAreaChange([0.0, 0.01], (visible: boolean, _ratio: number) => {
           this.downloadReorder.markVisible(item.gid, visible);
-          this.updateVisibleTranslationItem(this.globalDownloadIndex(index), visible);
+          const globalIndex = this.globalIndexForDownloadGid(item.gid);
+          if (globalIndex >= 0) this.updateVisibleTranslationItem(globalIndex, visible);
         })
         .animation({ duration: 220, curve: Curve.EaseOut })
         .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: Curve.EaseInOut }))
-      }, (item: DownloadInfo) => item.gid.toString())
+      }, (item: DownloadInfo) => downloadCardLazyKey(item))
     }
     .columnsTemplate(this.downloadWaterFlowColumnsTemplate())
     .id('download-reorder-viewport')
@@ -2561,7 +2560,10 @@ export struct DownloadScene {
           .zIndex(16)
       }
 
-      FloatingActionDock({ side: this.floatingActionSide }) {
+      FloatingActionDock({
+        side: this.floatingActionSide,
+        bottomOffset: this.showPinnedDownloadPaginationBar() ? DOWNLOAD_PINNED_PAGINATION_BAR_CONTENT_HEIGHT : 0
+      }) {
         if (this.searchBarVisible && !this.searchSubmitted) {
           SearchActionColumn({
             side: this.floatingActionSide,
@@ -2632,7 +2634,7 @@ export struct DownloadScene {
         }
       }
 
-      if (this.downloadPaginationEnabled && this.downloadPaginationPinned && this.downloadJumpTotalPages() > 1) {
+      if (this.showPinnedDownloadPaginationBar()) {
         Column() {
           Blank()
           DownloadPaginationFooter({

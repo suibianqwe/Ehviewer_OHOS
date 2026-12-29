@@ -10,7 +10,7 @@ function loadPaginationSupport() {
     .replace(/^import .*\n/gm, '')
     .replace(/\bexport /g, '')
     .replace(/<T>/g, '')
-    .replace(/: (?:string\[\]|T\[\]|number|string|boolean)/g, '');
+    .replace(/: (?:DownloadInfo|string\[\]|T\[\]|number|string|boolean)/g, '');
   const settings = new Map();
   const ehSettingsStore = {
     getValue(key, fallback) { return settings.has(key) ? settings.get(key) : fallback; }
@@ -18,7 +18,7 @@ function loadPaginationSupport() {
   const api = Function('ehSettingsStore', source +
     '\nreturn { normalizeDownloadListPageSize, isDownloadListPaginationEnabled, isDownloadListPaginationPinned, ' +
     'downloadListPageSize, downloadTotalPages, clampDownloadPageIndex, downloadPageStartOffset, sliceDownloadPage, ' +
-    'downloadPaginationTextZh, DOWNLOAD_LIST_PAGINATION_KEY, DOWNLOAD_LIST_PAGE_SIZE_KEY, ' +
+    'downloadPaginationTextZh, downloadCardLazyKey, DOWNLOAD_LIST_PAGINATION_KEY, DOWNLOAD_LIST_PAGE_SIZE_KEY, ' +
     'DOWNLOAD_LIST_PAGINATION_PINNED_KEY, DOWNLOAD_LIST_PAGE_SIZE_OPTIONS, DEFAULT_DOWNLOAD_LIST_PAGE_SIZE };')(
     ehSettingsStore);
   return { api, settings };
@@ -33,8 +33,13 @@ test('download pagination helpers normalize page size, clamp pages, and slice ac
   assert.equal(api.normalizeDownloadListPageSize('5'), 50);
   assert.equal(api.normalizeDownloadListPageSize('999'), 500);
   assert.equal(api.normalizeDownloadListPageSize('100'), 100);
+  assert.equal(api.downloadPaginationTextZh('Download list pagination'), '下载列表分页');
   assert.equal(api.downloadPaginationTextZh('Galleries per page'), '每页画廊数量');
   assert.equal(api.downloadPaginationTextZh('Pin pagination bar'), '常驻底部分页栏');
+  assert.notEqual(
+    api.downloadCardLazyKey({ gid: 1, state: 0, title: 'Old', thumb: 'a', label: '' }),
+    api.downloadCardLazyKey({ gid: 1, state: 3, title: 'New', thumb: 'a', label: '' })
+  );
 
   settings.set(api.DOWNLOAD_LIST_PAGE_SIZE_KEY, '25');
   settings.set(api.DOWNLOAD_LIST_PAGINATION_PINNED_KEY, 'On');
@@ -70,6 +75,10 @@ test('DownloadScene uses LazyForEach with generous cachedCount, thumbnail prefet
   assert.match(scene, /DownloadPaginationFooter\(/);
   assert.match(scene, /prefetchDownloadThumbnailRange\(/);
   assert.match(scene, /this\.downloadListSource\.setPrefetchCallback\(/);
+  assert.match(scene, /downloadCardLazyKey\(item\)/);
+  assert.match(scene, /globalIndexForDownloadGid\(item\.gid\)/);
+  assert.match(scene, /bottomOffset: this\.showPinnedDownloadPaginationBar\(\) \? DOWNLOAD_PINNED_PAGINATION_BAR_CONTENT_HEIGHT : 0/);
+  assert.match(scene, /this\.translationVisibleItems = \[\];/);
 
   const settingsStore = read('services/EhSettingsStore.ets');
   assert.match(settingsStore, /key: 'download_list_page_size', value: '50'/);
@@ -88,7 +97,11 @@ test('DownloadScene uses LazyForEach with generous cachedCount, thumbnail prefet
 test('GalleryStatusBadges guards cloud-only filesystem scan behind configured downloads profile', () => {
   const cards = read('components/GalleryCards.ets');
   assert.match(cards, /!cloudGalleryPageService\.hasDownloadsProfile\(\)/);
+  assert.match(cards, /@StorageProp\(REMOTE_STORAGE_REVISION_KEY\) remoteStorageRevision: number = 0;/);
+  const profiles = read('services/RemoteStorageProfiles.ets');
+  assert.match(profiles, /this\.loaded = true;\s*this\.notifyChanged\(\);/);
   const deletion = read('services/RemoteStorageDownloadDeletionService.ets');
   assert.match(deletion, /private directoryByGid: Map<number, string> = new Map\(\);/);
+  assert.match(deletion, /if \(!\/\^\\d\+\$\/\.test\(prefix\)\)/);
   assert.match(deletion, /return this\.directoryByGid\.get\(gid\) \?\? '';/);
 });
