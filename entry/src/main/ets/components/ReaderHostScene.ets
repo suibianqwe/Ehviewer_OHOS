@@ -29,6 +29,7 @@ import {
   createReaderLoadingPage,
   downloadThreadLimit,
   getAbilityContext,
+  readerDisplayImageUrl,
   readerPageImageCacheKey,
   readerPageReferer,
   readerPreloadCount,
@@ -208,15 +209,109 @@ export struct ReaderSessionScene {
     return getAbilityContext();
   }
 
-  private async loadReaderPage(preview: GalleryPreview): Promise<void> {
+  private hasPageContent(page: GalleryPage): boolean {
+    return page.imageUrl.length > 0 ||
+      (page.cachedImagePath !== undefined && page.cachedImagePath.length > 0) ||
+      (page.cachedOriginImagePath !== undefined && page.cachedOriginImagePath.length > 0);
+  }
+
+  private existingReaderPage(index: number, expectedPageUrl: string = ''): GalleryPage | null {
+    for (let i = 0; i < this.readerPages.length; i++) {
+      if (this.readerPages[i].index !== index) {
+        continue;
+      }
+      const candidate = this.readerPages[i].page;
+      if (!this.hasPageContent(candidate)) {
+        return null;
+      }
+      if (expectedPageUrl.length > 0 && expectedPageUrl.indexOf('ehviewer://') !== 0 &&
+        candidate.pageUrl.length > 0 && candidate.pageUrl !== expectedPageUrl) {
+        return null;
+      }
+      return cloneGalleryPage(candidate);
+    }
+    return null;
+  }
+
+  private hasReadyPageImage(page: GalleryPage | null): boolean {
+    return page !== null && readerDisplayImageUrl(page, false).length > 0;
+  }
+
+  private syncCachedPageForPreview(preview: GalleryPreview): GalleryPage | null {
+    if (preview.pageUrl.length === 0 || preview.pageUrl.indexOf('ehviewer://') === 0) {
+      return null;
+    }
+    let cached = galleryPageCache.get(preview.pageUrl);
+    if (cached !== null && cached.imageUrl === preview.imageUrl) {
+      galleryPageCache.remove(preview.pageUrl);
+      cached = null;
+    }
+    if (cached === null) {
+      return null;
+    }
+    const next = cloneGalleryPage(cached);
+    if (!this.hasReadyPageImage(next) && next.imageUrl.length > 0) {
+      const context = this.readerContext();
+      if (context !== undefined) {
+        const cachedPath = readerImageCache.getCachedPath(context, next.imageUrl,
+          readerPageImageCacheKey(next, false));
+        if (cachedPath.length > 0) {
+          next.cachedImagePath = cachedPath;
+        }
+      }
+    }
+    return next;
+  }
+
+  private async loadReaderPage(preview: GalleryPreview, forceReload: boolean = false): Promise<void> {
     const galleryId = this.detail.gid;
+    const existing = forceReload ? null : this.existingReaderPage(preview.index, preview.pageUrl);
     this.readerPreviewMap.set(preview.index, preview);
     this.pageIndex = preview.index;
     this.updateReaderImageWindowForIndex(preview.index);
     this.readerPreloadRevision++;
     saveGalleryReadPosition(this.detail.gid, preview.index, this.detail);
+
+    const cachedFromStore = (!forceReload && !this.hasReadyPageImage(existing)) ?
+      this.syncCachedPageForPreview(preview) : null;
+    let readyPage: GalleryPage | null = this.hasReadyPageImage(existing) ? existing :
+      (this.hasReadyPageImage(cachedFromStore) ? cachedFromStore : null);
+    if (readyPage === null && !forceReload && preview.imageUrl.length === 0) {
+      const context = this.readerContext();
+      if (context !== undefined) {
+        const localPath = ehDownloadFileStore.findPageImage(context, this.detail, preview.index);
+        if (localPath.length > 0) {
+          readyPage = {
+            pageUrl: preview.pageUrl,
+            imageUrl: '',
+            skipHathKey: '',
+            originImageUrl: '',
+            showKey: '',
+            cachedImagePath: localPath
+          };
+        }
+      }
+    }
+    if (readyPage !== null) {
+      this.statusText = 'Page loaded from cache';
+      this.page = cloneGalleryPage(readyPage);
+      this.setReaderPage(preview.index, readyPage);
+      this.renderVersion++;
+      if (this.comicTranslationActive) {
+        this.requestReaderTranslationWindow(false);
+      }
+      const context = this.readerContext();
+      if (context !== undefined && readyPage.cachedImagePath !== undefined && readyPage.cachedImagePath.length > 0) {
+        this.prepareDownloadedSpreadSizes(context, preview.index, readyPage.cachedImagePath).catch(() => {});
+      }
+      this.preloadReaderPages(this.pageIndex);
+      this.persistSession();
+      return;
+    }
+
+    const retainedPage = existing !== null ? existing : cachedFromStore;
     this.statusText = 'Loading page ' + (preview.index + 1).toString() + '...';
-    this.page = createReaderLoadingPage(preview.pageUrl);
+    this.page = retainedPage !== null ? cloneGalleryPage(retainedPage) : createReaderLoadingPage(preview.pageUrl);
     this.setReaderPage(preview.index, this.page);
     this.renderVersion++;
     if (this.comicTranslationActive) {
@@ -598,6 +693,15 @@ export struct ReaderSessionScene {
     if (!this.isReaderPageWanted(index)) {
       return;
     }
+    const existing = this.existingReaderPage(index);
+    if (this.hasReadyPageImage(existing)) {
+      const context = this.readerContext();
+      if (context !== undefined && existing !== null && existing.cachedImagePath !== undefined &&
+        existing.cachedImagePath.length > 0) {
+        await this.prepareDownloadedSpreadSizes(context, index, existing.cachedImagePath);
+      }
+      return;
+    }
     const context = this.readerContext();
     if (context !== undefined && galleryId === this.detail.gid &&
       cloudGalleryPageService.hasDownloadsProfile() && ehDownloadStore.contains(galleryId) &&
@@ -622,14 +726,12 @@ export struct ReaderSessionScene {
     if (preview.pageUrl.indexOf('ehviewer://') === 0) {
       return;
     }
-    let cached = galleryPageCache.get(preview.pageUrl);
-    if (cached !== null && cached.imageUrl === preview.imageUrl) {
-      galleryPageCache.remove(preview.pageUrl);
-      cached = null;
-    }
+    const cached = this.syncCachedPageForPreview(preview);
     if (cached !== null) {
       this.setReaderPage(index, cached);
-      await this.cacheReaderImage(index, cached);
+      if (!this.hasReadyPageImage(cached)) {
+        await this.cacheReaderImage(index, cached);
+      }
       return;
     }
     try {
@@ -653,21 +755,33 @@ export struct ReaderSessionScene {
       return;
     }
     const galleryId = this.detail.gid;
-    const parallelCount = downloadThreadLimit();
-    for (let batchStart = 1; batchStart <= forwardCount; batchStart += parallelCount) {
-      if (revision !== this.readerPreloadRevision || galleryId !== this.detail.gid) {
-        return;
+    const totalPages = this.readerTotalPages();
+    const targets: number[] = [];
+    for (let offset = 1; offset <= forwardCount; offset++) {
+      const nextIndex = index + offset;
+      if (nextIndex < totalPages && !this.hasReadyPageImage(this.existingReaderPage(nextIndex))) {
+        targets.push(nextIndex);
       }
-      const batch: Promise<void>[] = [];
-      const batchEnd = Math.min(forwardCount, batchStart + parallelCount - 1);
-      for (let offset = batchStart; offset <= batchEnd; offset++) {
-        const nextIndex = index + offset;
-        if (nextIndex < this.readerTotalPages()) {
-          batch.push(this.preloadReaderPage(nextIndex, galleryId));
-        }
-      }
-      await Promise.all(batch);
     }
+    if (targets.length === 0) {
+      return;
+    }
+    const workerCount = Math.min(targets.length, Math.max(1, downloadThreadLimit()));
+    let cursor = 0;
+    const worker = async (): Promise<void> => {
+      while (cursor < targets.length) {
+        if (revision !== this.readerPreloadRevision || galleryId !== this.detail.gid || !this.readerSceneActive) {
+          return;
+        }
+        const targetIndex = targets[cursor++];
+        await this.preloadReaderPage(targetIndex, galleryId);
+      }
+    };
+    const workers: Promise<void>[] = [];
+    for (let i = 0; i < workerCount; i++) {
+      workers.push(worker());
+    }
+    await Promise.all(workers);
   }
 
   private readerPreloadForwardCount(): number {
@@ -716,21 +830,34 @@ export struct ReaderSessionScene {
     }
   }
 
-  private loadReaderPageByIndex(index: number): void {
+  private loadReaderPageByIndex(index: number, forceReload: boolean = false): void {
     if (index < 0 || index >= this.readerTotalPages()) {
       return;
     }
     const preview = this.readerPreviewForIndex(index);
     if (preview !== null) {
-      this.loadReaderPage(preview);
+      this.loadReaderPage(preview, forceReload);
       return;
     }
+    const existing = forceReload ? null : this.existingReaderPage(index);
     this.pageIndex = index;
     this.updateReaderImageWindowForIndex(index);
     this.readerPreloadRevision++;
     saveGalleryReadPosition(this.detail.gid, index, this.detail);
+    if (this.hasReadyPageImage(existing) && existing !== null) {
+      this.statusText = 'Page loaded from cache';
+      this.page = cloneGalleryPage(existing);
+      this.setReaderPage(index, existing);
+      this.renderVersion++;
+      if (this.comicTranslationActive) {
+        this.requestReaderTranslationWindow(false);
+      }
+      this.preloadReaderPages(this.pageIndex);
+      this.persistSession();
+      return;
+    }
     this.statusText = 'Resolving page ' + (index + 1).toString() + '...';
-    this.page = createReaderLoadingPage('');
+    this.page = existing !== null ? cloneGalleryPage(existing) : createReaderLoadingPage('');
     this.setReaderPage(index, this.page);
     this.renderVersion++;
     if (this.comicTranslationActive) {
@@ -1184,10 +1311,10 @@ export struct ReaderSessionScene {
         this.loadReaderPageByIndex(index);
       },
       onRetry: () => {
-        this.loadReaderPageByIndex(this.pageIndex);
+        this.loadReaderPageByIndex(this.pageIndex, true);
       },
       onRefreshPage: (index: number) => {
-        this.loadReaderPageByIndex(index);
+        this.loadReaderPageByIndex(index, true);
       },
       onVisiblePageIndexesChange: (indexes: number[]) => {
         this.handleReaderVisiblePagesChange(indexes);
