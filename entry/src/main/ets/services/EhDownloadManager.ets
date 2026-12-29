@@ -1,3 +1,4 @@
+import { fileIo as fs } from '@kit.CoreFileKit';
 import { common, wantAgent, WantAgent } from '@kit.AbilityKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { notificationManager } from '@kit.NotificationKit';
@@ -519,7 +520,8 @@ export class EhDownloadManager {
   private async downloadPageWorker(context: common.UIAbilityContext, item: DownloadInfo, detail: GalleryDetail,
     detailUrl: string, pageIndexes: number[], total: number, downloadDirectory: string,
     state: DownloadWorkerState): Promise<void> {
-    while (!this.shouldStop && !this.isStopped(item.gid) && state.failedMessage.length === 0) {
+    const stopped = (): boolean => this.shouldStop || this.isStopped(item.gid) || state.failedMessage.length > 0;
+    while (!stopped()) {
       const orderIndex = state.cursor;
       state.cursor++;
       if (orderIndex >= pageIndexes.length) {
@@ -547,14 +549,18 @@ export class EhDownloadManager {
           return;
         }
         const downloaded = await this.downloadPageWithRetry(context, item, detail, detailUrl, pageIndex, total, state);
+        if (stopped()) return;
         const savedPath = existingPath.length > 0 ?
           await readerPageSourceGuard.repairDownload(existingPath, downloaded.cachedPath) :
-          ehDownloadFileStore.savePageImage(context, detail, downloaded.page, pageIndex,
-            downloaded.cachedPath, downloadDirectory);
+          await ehDownloadFileStore.savePageImage(downloaded.page, pageIndex, downloaded.cachedPath,
+            downloadDirectory, stopped);
+        if (savedPath.length === 0 || stopped()) return;
         if (existingPath.length > 0 && savedPath === downloaded.cachedPath) {
           throw new Error('Unable to repair downloaded page; original retained');
         }
-        state.fileSize += ehDownloadFileStore.statFileSize(savedPath);
+        const savedBytes = (await fs.stat(savedPath)).size;
+        if (stopped()) return;
+        state.fileSize += savedBytes;
         state.finished++;
         state.averagePageBytes = state.finished > 0 ? Math.max(1, Math.round(state.fileSize / state.finished)) :
           state.averagePageBytes;
@@ -569,6 +575,7 @@ export class EhDownloadManager {
         await this.publishProgress(item, state.finished, total);
         this.saveDownloads(context);
       } catch (error) {
+        if (stopped()) return;
         state.failedMessage = String(error);
         this.cancelPageWorkerWaiters(item.gid);
         ehAppLog.error(context, 'DownloadManager', 'Page worker failed gid=' + item.gid.toString() +

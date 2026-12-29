@@ -2380,7 +2380,7 @@ export struct ReaderScene {
       const uri = await helper.createAsset(photoAccessHelper.PhotoType.IMAGE,
         hasProcessedImage ? 'jpeg' : albumImageFileType(sourcePath), { title: title });
       const saved = hasProcessedImage && processedImage.pixelMap !== undefined ?
-        await packPixelMapContent(processedImage.pixelMap, uri) : copyFileContent(sourcePath, uri);
+        await packPixelMapContent(processedImage.pixelMap, uri) : await copyFileContent(sourcePath, uri);
       if (saved) {
         this.showToast(uiText('Saved to album') + ': ' + fileName);
         this.hideImageActions();
@@ -2636,7 +2636,7 @@ export struct ReaderScene {
       if (processedImage.pixelMap !== undefined) {
         await packPixelMapContent(processedImage.pixelMap, uris[0]);
       } else {
-        copyFileContent(sourcePath, uris[0]);
+        await copyFileContent(sourcePath, uris[0]);
       }
     } catch (_error) {
     } finally {

@@ -80,33 +80,27 @@ export function removeFileIfExists(path: string): boolean {
   }
 }
 
-export function copyFileContent(sourcePath: string, targetUri: string): boolean {
-  let sourceFd = -1;
-  let targetFd = -1;
+export async function copyFileContent(sourcePath: string, targetUri: string): Promise<boolean> {
+  let sourceFile: fs.File | undefined = undefined;
+  let targetFile: fs.File | undefined = undefined;
   try {
-    const sourceFile = fs.openSync(sourcePath, fs.OpenMode.READ_ONLY);
-    sourceFd = sourceFile.fd;
-    const stat = fs.statSync(sourceFd);
-    const buffer = new ArrayBuffer(stat.size);
-    fs.readSync(sourceFd, buffer);
-    const targetFile = fs.openSync(targetUri, fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
-    targetFd = targetFile.fd;
-    fs.writeSync(targetFd, buffer);
+    sourceFile = await fs.open(sourcePath, fs.OpenMode.READ_ONLY);
+    // A picker URI can refer to the source itself. Never truncate before comparing open files.
+    targetFile = await fs.open(targetUri, fs.OpenMode.READ_WRITE);
+    const source = await fs.stat(sourceFile.fd);
+    const target = await fs.stat(targetFile.fd);
+    if (source.size <= 0) return false;
+    if (source.ino === target.ino && source.size === target.size) return true;
+    await fs.copyFile(sourceFile.fd, targetFile.fd);
     return true;
   } catch (error) {
     return false;
   } finally {
-    if (sourceFd >= 0) {
-      try {
-        fs.closeSync(sourceFd);
-      } catch (error) {
-      }
+    if (sourceFile !== undefined) {
+      await fs.close(sourceFile).catch(() => {});
     }
-    if (targetFd >= 0) {
-      try {
-        fs.closeSync(targetFd);
-      } catch (error) {
-      }
+    if (targetFile !== undefined) {
+      await fs.close(targetFile).catch(() => {});
     }
   }
 }
@@ -115,7 +109,7 @@ export async function packPixelMapContent(pixelMap: image.PixelMap, targetUri: s
   let targetFd = -1;
   let imagePacker: image.ImagePacker | undefined = undefined;
   try {
-    const targetFile = fs.openSync(targetUri, fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+    const targetFile: fs.File = await fs.open(targetUri, fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
     targetFd = targetFile.fd;
     imagePacker = image.createImagePacker();
     await imagePacker.packToFile(pixelMap, targetFd, {
@@ -135,7 +129,7 @@ export async function packPixelMapContent(pixelMap: image.PixelMap, targetUri: s
     }
     if (targetFd >= 0) {
       try {
-        fs.closeSync(targetFd);
+        await fs.close(targetFd);
       } catch (_error) {
       }
     }

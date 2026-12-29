@@ -467,15 +467,20 @@ export class EhDownloadFileStore {
     return true;
   }
 
-  savePageImage(context: common.UIAbilityContext, detail: GalleryDetail, page: GalleryPage, index: number,
-    cachedPath: string, downloadDirectory: string = ''): string {
-    const directory = downloadDirectory.length > 0 && isDirectory(downloadDirectory) ?
-      downloadDirectory : this.galleryDirectory(context, detail);
-    ensureDirectory(directory);
+  async savePageImage(page: GalleryPage, index: number, cachedPath: string, directory: string,
+    stopped: () => boolean): Promise<string> {
+    // prepareGallery already created this directory. Do not recreate it after deletion.
     const destination = directory + '/' + pageFileName(index, imageExtension(page, cachedPath));
+    const temporary = destination + '.part';
     try {
-      fs.copyFileSync(cachedPath, destination);
+      await fs.copyFile(cachedPath, temporary);
+      if (stopped()) {
+        await fs.unlink(temporary).catch(() => {});
+        return '';
+      }
+      await fs.rename(temporary, destination);
     } catch (error) {
+      try { await fs.unlink(temporary); } catch (_cleanupError) {}
       throw new Error(String(error));
     }
     return destination;
