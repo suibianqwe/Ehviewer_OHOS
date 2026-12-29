@@ -7,6 +7,7 @@ import { EhHttpClient, GalleryDetailLoadResult } from './EhHttpClient';
 import { EhUrl } from './EhUrl';
 import { ehCookieStore } from './EhCookieStore';
 import { gallerySiteCandidates } from './EhUrl';
+import { persistDownloadedGalleryThumbQuietly } from '../shared/EhShared';
 
 export interface DownloadMetadataRestoreResult {
   rebuilt: number;
@@ -37,6 +38,7 @@ export async function rebuildRestoredDownloadMetadata(context: common.UIAbilityC
 
     try {
       ehDownloadFileStore.rewriteGalleryMetadataForDirectory(restored[i].directory, gallery);
+      persistDownloadedGalleryThumbQuietly(context, gallery, restored[i].directory);
       restored[i].gallery = gallery;
       result.rebuilt++;
     } catch (error) {

@@ -117,6 +117,7 @@ export const DOWNLOAD_LOCATION_DOWNLOADS: string = 'Downloads';
 const SUPPORTED_IMAGE_EXTENSIONS: string[] = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
 const ANDROID_SPIDER_INFO_FILENAME: string = '.ehviewer';
 const OHOS_METADATA_FILENAME: string = '.ehviewer.json';
+export const GALLERY_THUMBNAIL_FILENAME: string = '.thumb';
 const GID_DIRECTORY_CACHE_TTL_MS: number = 30000;
 
 export class EhDownloadFileStore {
@@ -124,6 +125,7 @@ export class EhDownloadFileStore {
   private gidDirectoryCacheRoot: string = '';
   private gidDirectoryCacheTime: number = 0;
   private gidDirectoryScanPromise: Promise<void> | null = null;
+  private inFlightThumbSaves: Set<string> = new Set();
   appDownloadRoot(context: common.UIAbilityContext): string {
     return context.filesDir + '/downloads';
   }
@@ -403,6 +405,52 @@ export class EhDownloadFileStore {
       return true;
     } catch (_error) {
       return false;
+    }
+  }
+
+  async findGalleryThumbnailAsync(context: common.UIAbilityContext, gallery: GalleryInfo,
+    downloadDirectory: string = ''): Promise<string> {
+    const directory = downloadDirectory.length > 0 && await isDirectoryAsync(downloadDirectory) ?
+      normalizePath(downloadDirectory) : await this.resolveDownloadedGalleryDirectoryAsync(context, gallery);
+    if (directory.length === 0) {
+      return '';
+    }
+    const thumbPath = directory + '/' + GALLERY_THUMBNAIL_FILENAME;
+    return await isUsableFileAsync(thumbPath) ? thumbPath : '';
+  }
+
+  async saveGalleryThumbnailAsync(context: common.UIAbilityContext, gallery: GalleryInfo, sourcePath: string,
+    downloadDirectory: string = '', overwrite: boolean = false): Promise<string> {
+    if (sourcePath.length === 0 || !await isUsableFileAsync(sourcePath)) {
+      return '';
+    }
+    const directory = downloadDirectory.length > 0 && await isDirectoryAsync(downloadDirectory) ?
+      normalizePath(downloadDirectory) : await this.resolveDownloadedGalleryDirectoryAsync(context, gallery);
+    if (directory.length === 0) {
+      return '';
+    }
+    const target = directory + '/' + GALLERY_THUMBNAIL_FILENAME;
+    if (!overwrite && await isUsableFileAsync(target)) {
+      return target;
+    }
+    if (this.inFlightThumbSaves.has(target)) {
+      return '';
+    }
+    this.inFlightThumbSaves.add(target);
+    const temporary = target + '.tmp.' + Date.now().toString();
+    try {
+      await fs.copyFile(sourcePath, temporary);
+      if (!await isUsableFileAsync(temporary)) {
+        await fs.unlink(temporary).catch(() => {});
+        return '';
+      }
+      await fs.rename(temporary, target);
+      return await isUsableFileAsync(target) ? target : '';
+    } catch (_error) {
+      await fs.unlink(temporary).catch(() => {});
+      return '';
+    } finally {
+      this.inFlightThumbSaves.delete(target);
     }
   }
 
@@ -1450,6 +1498,15 @@ function mergeGalleryDirectory(source: string, target: string): boolean {
       if (names[i] === ANDROID_SPIDER_INFO_FILENAME || names[i] === OHOS_METADATA_FILENAME) {
         continue;
       }
+      if (names[i] === GALLERY_THUMBNAIL_FILENAME) {
+        const thumbTarget = target + '/' + GALLERY_THUMBNAIL_FILENAME;
+        if (!exists(thumbTarget) || fileSize(thumbTarget) <= 0) {
+          if (!copyFileVerified(sourcePath, thumbTarget)) {
+            complete = false;
+          }
+        }
+        continue;
+      }
       if (isDirectory(sourcePath)) {
         const childTarget = uniqueChildPath(target, names[i]);
         const sourceScan = scanDirectoryTree(sourcePath);
@@ -1845,6 +1902,18 @@ async function isDirectoryAsync(path: string): Promise<boolean> {
   }
   try {
     return (await fs.stat(path)).isDirectory();
+  } catch (_error) {
+    return false;
+  }
+}
+
+async function isUsableFileAsync(path: string): Promise<boolean> {
+  if (path.length === 0) {
+    return false;
+  }
+  try {
+    const stat = await fs.stat(path);
+    return stat.isFile() && stat.size > 0;
   } catch (_error) {
     return false;
   }

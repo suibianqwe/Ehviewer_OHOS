@@ -17,6 +17,7 @@ import {
   createEmptyPage,
   downloadStateLabel,
   getAbilityContext,
+  persistDownloadedGalleryThumbQuietly,
   saveDownloadsQuietly,
 } from '../shared/EhShared';
 import {
@@ -30,6 +31,9 @@ import {
 import {
   ehDownloadManager,
 } from './EhDownloadManager';
+import {
+  ehDownloadFileStore,
+} from './EhDownloadFileStore';
 import {
   DownloadInfo,
   DownloadState,
@@ -401,11 +405,17 @@ export function toggleDetailDownloadTask(gallery: GalleryInfo, label: string = '
 }
 
 export function refreshDetailDownloadItem(detail: GalleryDetail): void {
-  if (findDetailDownloadItem(detail.gid) === null) {
+  const item = findDetailDownloadItem(detail.gid);
+  if (item === null) {
     return;
   }
   ehDownloadStore.updateGallery(detail);
   saveDownloadsQuietly();
+  const context = getAbilityContext();
+  if (context !== undefined) {
+    ehDownloadFileStore.refreshGalleryMetadataAsync(context, detail, item.archiveUri).catch(() => {});
+    persistDownloadedGalleryThumbQuietly(context, detail, item.archiveUri);
+  }
 }
 
 export function createDownloadReaderSessionState(item: DownloadInfo, requestedIndex: number, site: GallerySite,

@@ -2062,17 +2062,52 @@ function scheduleThumbnailReadyDelivery(): void {
   }, THUMBNAIL_READY_BATCH_DELAY_MS);
 }
 
-function loadThumbnailPath(url: string): Promise<string> {
+async function loadThumbnailPath(url: string, galleryGid: number = 0): Promise<string> {
   const context = getAbilityContext();
-  if (context === undefined || url.length === 0) {
-    return Promise.resolve('');
+  if (context === undefined) {
+    return '';
   }
-  return readerImageCache.ensureCached(context, url, EhUrl.getReferer(currentGallerySite()),
+  const downloadItem = galleryGid > 0 ? ehDownloadStore.getItem(galleryGid) : null;
+  if (downloadItem !== null) {
+    const persisted = await ehDownloadFileStore.findGalleryThumbnailAsync(context, downloadItem);
+    if (persisted.length > 0) {
+      return persisted;
+    }
+  }
+  if (url.length === 0) {
+    return '';
+  }
+  const cachedPath = await readerImageCache.ensureCached(context, url, EhUrl.getReferer(currentGallerySite()),
     IMAGE_DOWNLOAD_PRIORITY_BACKGROUND, undefined, '', { retryLimit: THUMBNAIL_RETRY_LIMIT });
+  if (cachedPath.length > 0 && downloadItem !== null) {
+    ehDownloadFileStore.saveGalleryThumbnailAsync(context, downloadItem, cachedPath).catch(() => {});
+  }
+  return cachedPath;
 }
 
-export function acquireThumbnailImage(url: string): GalleryThumbnailLease {
-  return galleryThumbnailDecodeCache.acquire(url, () => loadThumbnailPath(url));
+export function persistDownloadedGalleryThumbQuietly(context: common.UIAbilityContext, gallery: GalleryInfo,
+  downloadDirectory: string = ''): void {
+  const url = gallery.thumb === undefined ? '' : gallery.thumb.trim();
+  if (gallery.gid <= 0 || url.length === 0) {
+    return;
+  }
+  ehDownloadFileStore.findGalleryThumbnailAsync(context, gallery, downloadDirectory).then((existing: string) => {
+    if (existing.length > 0) {
+      return '';
+    }
+    return readerImageCache.ensureCached(context, url, EhUrl.getReferer(currentGallerySite()),
+      IMAGE_DOWNLOAD_PRIORITY_BACKGROUND, undefined, '', { retryLimit: THUMBNAIL_RETRY_LIMIT });
+  }).then((cachedPath: string) => {
+    if (cachedPath.length > 0) {
+      return ehDownloadFileStore.saveGalleryThumbnailAsync(context, gallery, cachedPath, downloadDirectory);
+    }
+    return '';
+  }).catch(() => {});
+}
+
+export function acquireThumbnailImage(url: string, galleryGid: number = 0): GalleryThumbnailLease {
+  const key = url.length > 0 ? url : (galleryGid > 0 ? 'download-thumb://' + galleryGid.toString() : '');
+  return galleryThumbnailDecodeCache.acquire(key, () => loadThumbnailPath(url, galleryGid));
 }
 
 // Prefetch includes asynchronous decoding, deduplicated before any disk lookup.

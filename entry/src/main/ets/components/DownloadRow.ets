@@ -77,6 +77,7 @@ export struct DownloadRow {
     Row() {
       GalleryThumb({
         url: this.item.thumb === undefined ? '' : this.item.thumb,
+        galleryGid: this.item.gid,
         widthValue: galleryDetailCardThumbWidth(),
         heightValue: galleryDetailCardHeight()
       })

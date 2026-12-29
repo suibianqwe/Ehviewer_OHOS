@@ -23,6 +23,7 @@ import {
   downloadImageUrlForPage,
   downloadPageIndexes,
   downloadThreadLimit,
+  persistDownloadedGalleryThumbQuietly,
   readerPageImageCacheKey,
   readerPageReferer
 } from '../shared/EhShared';
@@ -375,6 +376,7 @@ export class EhDownloadManager {
       ehDownloadStore.updateGallery(detail);
       const total = Math.max(detail.pages, detail.previewSet.length);
       const downloadDirectory = ehDownloadFileStore.prepareGallery(context, detail, existingDownloadDirectory);
+      persistDownloadedGalleryThumbQuietly(context, detail, downloadDirectory);
       await this.reuseUpdateSourcePages(context, item, detail, downloadDirectory);
       ehDownloadStore.setProgress(item.gid, 0, total, 0);
       ehDownloadStore.setStorage(item.gid, downloadDirectory, 0);
