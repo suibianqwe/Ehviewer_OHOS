@@ -99,7 +99,8 @@ test('GalleryStatusBadges guards cloud-only filesystem scan behind configured do
   assert.match(cards, /!cloudGalleryPageService\.hasDownloadsProfile\(\)/);
   assert.match(cards, /@StorageProp\(REMOTE_STORAGE_REVISION_KEY\) remoteStorageRevision: number = 0;/);
   const profiles = read('services/RemoteStorageProfiles.ets');
-  assert.match(profiles, /this\.loaded = true;\s*this\.notifyChanged\(\);/);
+  assert.match(profiles, /isLoaded\(\): boolean \{\s*return this\.loaded;\s*\}/);
+  assert.match(cards, /@State private profilesLoaded: boolean = remoteStorageProfileStore\.isLoaded\(\);/);
   const deletion = read('services/RemoteStorageDownloadDeletionService.ets');
   assert.match(deletion, /private directoryByGid: Map<number, string> = new Map\(\);/);
   assert.match(deletion, /if \(!\/\^\\d\+\$\/\.test\(prefix\)\)/);
