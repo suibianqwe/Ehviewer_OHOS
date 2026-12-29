@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+const root = new URL('../entry/src/main/ets/', import.meta.url);
+const read = (path) => readFileSync(new URL(path, root), 'utf8').replaceAll('\r\n', '\n');
+
+function loadPaginationSupport() {
+  const source = read('services/DownloadPaginationSupport.ets')
+    .replace(/^import .*\n/gm, '')
+    .replace(/\bexport /g, '')
+    .replace(/<T>/g, '')
+    .replace(/: (?:string\[\]|T\[\]|number|string|boolean)/g, '');
+  const settings = new Map();
+  const ehSettingsStore = {
+    getValue(key, fallback) { return settings.has(key) ? settings.get(key) : fallback; }
+  };
+  const api = Function('ehSettingsStore', source +
+    '\nreturn { normalizeDownloadListPageSize, isDownloadListPaginationEnabled, downloadListPageSize, ' +
+    'downloadTotalPages, clampDownloadPageIndex, downloadPageStartOffset, sliceDownloadPage, ' +
+    'DOWNLOAD_LIST_PAGINATION_KEY, DOWNLOAD_LIST_PAGE_SIZE_KEY, DOWNLOAD_LIST_PAGE_SIZE_OPTIONS, DEFAULT_DOWNLOAD_LIST_PAGE_SIZE };')(
+    ehSettingsStore);
+  return { api, settings };
+}
+
+test('download pagination helpers normalize page size, clamp pages, and slice accurately', () => {
+  const { api, settings } = loadPaginationSupport();
+  assert.equal(api.isDownloadListPaginationEnabled(), true);
+  assert.equal(api.downloadListPageSize(), 50);
+  assert.equal(api.normalizeDownloadListPageSize('abc'), 50);
+  assert.equal(api.normalizeDownloadListPageSize('5'), 50);
+  assert.equal(api.normalizeDownloadListPageSize('999'), 500);
+  assert.equal(api.normalizeDownloadListPageSize('100'), 100);
+
+  settings.set(api.DOWNLOAD_LIST_PAGE_SIZE_KEY, '25');
+  assert.equal(api.downloadListPageSize(), 25);
+  assert.equal(api.downloadTotalPages(0, 25), 0);
+  assert.equal(api.downloadTotalPages(1352, 25), 55);
+  assert.equal(api.clampDownloadPageIndex(-3, 1352, 25), 0);
+  assert.equal(api.clampDownloadPageIndex(99, 1352, 25), 54);
+
+  const items = Array.from({ length: 60 }, (_, i) => i + 1);
+  assert.deepEqual(api.sliceDownloadPage(items, 0, 25, true), items.slice(0, 25));
+  assert.deepEqual(api.sliceDownloadPage(items, 2, 25, true), items.slice(50, 60));
+  assert.deepEqual(api.sliceDownloadPage(items, 9, 25, true), items.slice(50, 60));
+  assert.deepEqual(api.sliceDownloadPage(items, 1, 25, false), items);
+  assert.equal(api.downloadPageStartOffset(2, 25, true), 50);
+  assert.equal(api.downloadPageStartOffset(2, 25, false), 0);
+
+  settings.set(api.DOWNLOAD_LIST_PAGINATION_KEY, 'Off');
+  assert.equal(api.isDownloadListPaginationEnabled(), false);
+});
+
+test('DownloadScene uses LazyForEach with generous cachedCount, thumbnail prefetch, and pagination footer', () => {
+  const scene = read('components/DownloadScene.ets');
+  for (const name of ['downloadStandardList', 'downloadThumbnailWaterFlow']) {
+    const start = scene.indexOf('  private ' + name + '(');
+    const end = scene.indexOf('\n  }', start);
+    const builder = scene.slice(start, end);
+    assert.match(builder, /LazyForEach\(this\.downloadListSource,/);
+    assert.doesNotMatch(builder, /ForEach\(this\.visibleItems,/);
+    assert.match(builder, /\.cachedCount\(GALLERY_THUMBNAIL_CACHE_COUNT, true\)/);
+  }
+  assert.match(scene, /DownloadPaginationFooter\(/);
+  assert.match(scene, /prefetchDownloadThumbnailRange\(/);
+  assert.match(scene, /this\.downloadListSource\.setPrefetchCallback\(/);
+
+  const settingsStore = read('services/EhSettingsStore.ets');
+  assert.match(settingsStore, /key: 'download_list_page_size', value: '50'/);
+  const shared = read('shared/EhShared.ets');
+  assert.match(shared, /optionSettingsRow\('download_list_page_size', 'Galleries per page'/);
+  assert.match(shared, /export function prefetchThumbnailImage\(/);
+});
+
+test('GalleryStatusBadges guards cloud-only filesystem scan behind configured downloads profile', () => {
+  const cards = read('components/GalleryCards.ets');
+  assert.match(cards, /!cloudGalleryPageService\.hasDownloadsProfile\(\)/);
+  const deletion = read('services/RemoteStorageDownloadDeletionService.ets');
+  assert.match(deletion, /private directoryByGid: Map<number, string> = new Map\(\);/);
+  assert.match(deletion, /return this\.directoryByGid\.get\(gid\) \?\? '';/);
+});

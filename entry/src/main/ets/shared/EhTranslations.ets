@@ -1694,6 +1694,8 @@ export function zhText(text: string): string {
     case 'Number of following reader images loaded in advance': return '提前加载的后续阅读器图片数量';
     case 'Download list pagination': return '下载列表分页';
     case 'Paginate large download lists': return '大型下载列表分页显示';
+    case 'Galleries per page': return '每页画廊数量';
+    case 'Number of downloaded galleries shown per page': return '分页模式下每页显示的已下载画廊数量';
     case 'Image resolution': return '图片分辨率';
     case 'Requested E-Hentai image size': return '请求的 E-Hentai 图片尺寸';
     case 'Download original image': return '下载原图';

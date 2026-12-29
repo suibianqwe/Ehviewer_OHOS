@@ -1373,6 +1373,8 @@ export function settingsRowsForPanel(panel: SettingsPanel, themeName: string, en
       optionSettingsRow('preload_image', 'Preload image', 'Number of following reader images loaded in advance',
         entries, ['0', '3', '5', '10', '20']),
       optionSettingsRow('download_list_pagination', 'Download list pagination', 'Paginate large download lists', entries, ON_OFF_OPTIONS),
+      optionSettingsRow('download_list_page_size', 'Galleries per page', 'Number of downloaded galleries shown per page',
+        entries, ['25', '50', '100', '200']),
       optionSettingsRow('image_size', 'Image resolution', 'Requested E-Hentai image size', entries,
         ['Auto', '780x', '1280x', '1600x', '2400x', 'Original']),
       optionSettingsRow('download_origin_image', 'Download original image', 'Prefer original files when available', entries, ON_OFF_OPTIONS),

@@ -47,6 +47,12 @@ import { DOWNLOAD_SORT_OPTIONS, DOWNLOAD_SORT_SETTING_KEY, DOWNLOAD_DRAG_SORT_SE
 import { unifiedDataChannel } from '@kit.ArkData';
 import { DownloadReorderController } from '../services/DownloadReorderController';
 import { applyDownloadProgressUpdates, DownloadListProjection } from '../services/DownloadListProjection';
+import {
+  clampDownloadPageIndex, downloadListPageSize, downloadPageStartOffset, downloadTotalPages,
+  isDownloadListPaginationEnabled, sliceDownloadPage,
+} from '../services/DownloadPaginationSupport';
+import { ArrayDataSource } from '../shared/ListDataSource';
+import { GALLERY_THUMBNAIL_CACHE_COUNT, GALLERY_THUMBNAIL_PREFETCH_AFTER, GALLERY_THUMBNAIL_PREFETCH_BEFORE } from './GalleryListSupport';
 import { SettingsOptionPanel } from './SettingsPanels';
 import { LANGUAGE_REVISION_KEY, STATUS_BAR_HEIGHT_KEY, nextFloatingToolbarOffset, runDetailBackHandler, setActiveBackHandler } from '../shared/EhShared';
 import { sortedStringKey, toggleStringValue } from '../shared/EhShared';
@@ -59,7 +65,7 @@ import {
   cloneGalleryDetail, cloneGalleryInfo, createEmptyDetail, currentGallerySite, defaultDownloadLabelChoice,
   downloadProgressText, downloadSizeText, DOWNLOAD_STATUS_FILTER_OPTIONS, filterDownloadItems,
   galleryDetailCardPreferredWidth, galleryListMode, galleryThumbnailPreferredColumnWidth,
-  getAbilityContext, saveDefaultDownloadLabelChoice, uiText, uiStatusText,
+  getAbilityContext, prefetchThumbnailImage, saveDefaultDownloadLabelChoice, uiText, uiStatusText,
 } from '../shared/EhShared';
 import {
   themeAccentTextColor, themeFieldBackground, themeOnPrimaryText, themePageBackground, themePrimaryColor,
@@ -98,6 +104,7 @@ import {
 import {
   DownloadStatusFilterOverlay, DownloadToolColumn, DownloadCardStatus, DownloadCardState,
 } from './DownloadComponents';
+import { DownloadJumpOverlay, DownloadPaginationFooter } from './DownloadPaginationComponents';
 
 function normalizeSceneScrollOffset(offset: number): number {
   if (offset <= 1 || Number.isNaN(offset)) {
@@ -126,7 +133,6 @@ function normalizeDownloadSceneLocation(value: string): string {
 }
 
 const DOWNLOAD_PAGE_PROGRESS_SCALE: number = 1000;
-const DOWNLOAD_JUMP_PAGE_SIZE: number = 25;
 
 interface DownloadNavigationCache {
   activeSplitPane: string;
@@ -245,9 +251,11 @@ export struct DownloadScene {
   @State blockingBusyVisible: boolean = false;
   @State blockingBusyMessage: string = 'Loading...';
   @State downloadJumpPanelVisible: boolean = false;
-  @State downloadJumpPopupHeight: number = 0;
   @State downloadJumpDraft: string = '1';
   @State downloadJumpPageIndex: number = 0;
+  @State downloadPaginationEnabled: boolean = isDownloadListPaginationEnabled();
+  @State downloadPageSize: number = downloadListPageSize();
+  private downloadListSource: ArrayDataSource<DownloadInfo> = new ArrayDataSource<DownloadInfo>([]);
   @State viewportHeight: number = 0;
   @State translationVisibleStart: number = -1;
   @State translationVisibleEnd: number = -1;
@@ -282,6 +290,7 @@ export struct DownloadScene {
 
   aboutToAppear(): void {
     this.downloadSceneActive = true;
+    this.downloadListSource.setPrefetchCallback((item: DownloadInfo) => { this.prefetchDownloadThumb(item); });
     applyAppChromeImmersiveMode();
     this.restoreEmbeddedContinuationIfPresent();
     this.floatingActionSideController.syncFromSettings();
@@ -310,10 +319,22 @@ export struct DownloadScene {
     const context = getAbilityContext();
     if (context !== undefined) {
       ehSettingsStore.ensureLoaded(context).then(() => {
-        this.sortMode = normalizeDownloadSortMode(ehSettingsStore.getValue(DOWNLOAD_SORT_SETTING_KEY, 'Default'));
-        this.dragSortEnabled = this.sortMode === 'Manual' &&
+        const nextSortMode = normalizeDownloadSortMode(ehSettingsStore.getValue(DOWNLOAD_SORT_SETTING_KEY, 'Default'));
+        const nextDragSort = nextSortMode === 'Manual' &&
           ehSettingsStore.getValue(DOWNLOAD_DRAG_SORT_SETTING_KEY, 'Off') === 'On';
-        this.refreshDownloadRows();
+        const nextPagination = isDownloadListPaginationEnabled();
+        const nextPageSize = downloadListPageSize();
+        const sortChanged = nextSortMode !== this.sortMode || nextDragSort !== this.dragSortEnabled;
+        const pageConfigChanged = nextPagination !== this.downloadPaginationEnabled || nextPageSize !== this.downloadPageSize;
+        this.sortMode = nextSortMode;
+        this.dragSortEnabled = nextDragSort;
+        this.downloadPaginationEnabled = nextPagination;
+        this.downloadPageSize = nextPageSize;
+        if (sortChanged) {
+          this.refreshDownloadRows();
+        } else if (pageConfigChanged) {
+          this.syncDownloadListSource(false);
+        }
       }).catch(() => {});
       ehSearchHistoryStore.load(context).then(() => {
         this.refreshSearchSuggestions();
@@ -630,7 +651,9 @@ export struct DownloadScene {
     }
 
     ehDownloadStore.ensureLoaded(context).then(() => {
-      this.refreshDownloadRows();
+      if (this.visibleItems.length === 0 && ehDownloadStore.getItems().length > 0) {
+        this.refreshDownloadRows();
+      }
       this.statusText = this.items.length.toString() + ' download items';
       if (ehDownloadManager.hasWaitingDownloads()) {
         this.startGlobalDownloadQueue();
@@ -898,8 +921,15 @@ export struct DownloadScene {
     }
     this.draggingDownloadGid = item.gid;
     this.downloadProjection.invalidate();
-    this.downloadReorder.start(this.visibleItems, item.gid, event, this.getUIContext(),
-      (items: DownloadInfo[]) => { this.visibleItems = items; },
+    const activeItems = sliceDownloadPage(this.visibleItems, this.downloadJumpPageIndex,
+      this.downloadPageSize, this.downloadPaginationEnabled);
+    this.downloadReorder.start(activeItems, item.gid, event, this.getUIContext(),
+      (items: DownloadInfo[]) => {
+        this.downloadListSource.setItems(items);
+        if (!this.downloadPaginationEnabled) {
+          this.visibleItems = items;
+        }
+      },
       (dy: number) => { this.downloadScroller.scrollBy(0, dy); });
     const record = new unifiedDataChannel.PlainText();
     record.textContent = 'ehviewer-download-reorder';
@@ -1105,8 +1135,62 @@ export struct DownloadScene {
   }
 
   private downloadJumpTotalPages(): number {
-    const count = this.visibleItems.length;
-    return count <= 0 ? 0 : Math.ceil(count / DOWNLOAD_JUMP_PAGE_SIZE);
+    return downloadTotalPages(this.visibleItems.length, this.downloadPageSize);
+  }
+
+  private globalDownloadIndex(localIndex: number): number {
+    return downloadPageStartOffset(this.downloadJumpPageIndex, this.downloadPageSize,
+      this.downloadPaginationEnabled) + localIndex;
+  }
+
+  private syncDownloadListSource(resetPage: boolean = false): void {
+    const enabled = isDownloadListPaginationEnabled();
+    const pageSize = downloadListPageSize();
+    this.downloadPaginationEnabled = enabled;
+    this.downloadPageSize = pageSize;
+    const nextPage = resetPage ? 0 : clampDownloadPageIndex(this.downloadJumpPageIndex, this.visibleItems.length, pageSize);
+    this.downloadJumpPageIndex = nextPage;
+    this.downloadJumpDraft = (nextPage + 1).toString();
+    const pageItems = sliceDownloadPage(this.visibleItems, nextPage, pageSize, enabled);
+    this.downloadListSource.setItems(pageItems);
+    this.prefetchDownloadThumbnailRange(0, Math.min(pageItems.length - 1, GALLERY_THUMBNAIL_CACHE_COUNT));
+  }
+
+  private goToDownloadPage(pageIndex: number): void {
+    const total = this.downloadJumpTotalPages();
+    if (total <= 0) return;
+    const clamped = clampDownloadPageIndex(pageIndex, this.visibleItems.length, this.downloadPageSize);
+    this.downloadJumpPageIndex = clamped;
+    this.downloadJumpDraft = (clamped + 1).toString();
+    this.syncDownloadListSource(false);
+    this.downloadScrollOffset = 0;
+    this.toolbarOffsetY = 0;
+    this.syncToolbarOffsetState();
+    try {
+      this.downloadScroller.scrollTo({ xOffset: 0, yOffset: 0 });
+    } catch (_error) {}
+    this.statusText = 'Page ' + (clamped + 1).toString() + '/' + total.toString();
+  }
+
+  private prefetchDownloadThumb(item: DownloadInfo): void {
+    prefetchThumbnailImage(item.thumb === undefined ? '' : item.thumb, item.gid);
+  }
+
+  private prefetchDownloadThumbnailRange(localFirst: number, localLast: number): void {
+    const count = this.downloadListSource.totalCount();
+    if (count <= 0 || localFirst < 0 || localLast < localFirst) return;
+    const start = Math.max(0, localFirst - GALLERY_THUMBNAIL_PREFETCH_BEFORE);
+    const end = Math.min(count - 1, localLast + GALLERY_THUMBNAIL_PREFETCH_AFTER);
+    for (let i = start; i <= end; i++) {
+      this.prefetchDownloadThumb(this.downloadListSource.getData(i));
+    }
+  }
+
+  private handleDownloadVisibleRange(localFirst: number, localLast: number): void {
+    const offset = downloadPageStartOffset(this.downloadJumpPageIndex, this.downloadPageSize,
+      this.downloadPaginationEnabled);
+    this.setVisibleTranslationRange(offset + localFirst, offset + localLast);
+    this.prefetchDownloadThumbnailRange(localFirst, localLast);
   }
 
   private syncDownloadJumpDraft(): void {
@@ -1138,15 +1222,20 @@ export struct DownloadScene {
       return;
     }
     const targetPage = Math.max(1, Math.min(parsed, total));
-    const targetItemIndex = (targetPage - 1) * DOWNLOAD_JUMP_PAGE_SIZE;
-    const rowIndex = Math.floor(targetItemIndex / Math.max(1, this.downloadColumnCount()));
+    if (this.downloadPaginationEnabled) {
+      this.goToDownloadPage(targetPage - 1);
+      return;
+    }
+    const targetItemIndex = (targetPage - 1) * this.downloadPageSize;
+    const scrollIndex = galleryListMode() === 'Thumb' ? targetItemIndex :
+      Math.floor(targetItemIndex / Math.max(1, this.downloadColumnCount())) + 1;
     this.downloadJumpPageIndex = targetPage - 1;
     this.downloadJumpDraft = targetPage.toString();
     this.downloadScrollOffset = 0;
     this.toolbarOffsetY = 0;
     this.syncToolbarOffsetState();
     try {
-      this.downloadScroller.scrollToIndex(rowIndex + 1);
+      this.downloadScroller.scrollToIndex(scrollIndex);
       this.statusText = 'Page ' + targetPage.toString() + '/' + total.toString();
     } catch (error) {
       this.statusText = 'Jump failed: ' + String(error);
@@ -1411,6 +1500,7 @@ export struct DownloadScene {
         return;
       }
       this.visibleItems = items;
+      this.syncDownloadListSource(false);
       if (this.downloadBrowsePositionLoaded && !this.downloadBrowsePositionRestored) {
         setTimeout(() => { this.restoreDownloadScrollOffset(); }, 0);
       }
@@ -1459,6 +1549,9 @@ export struct DownloadScene {
     this.translationVisibleStart = start;
     this.translationVisibleEnd = end;
     this.downloadFirstVisibleIndex = start;
+    const offset = downloadPageStartOffset(this.downloadJumpPageIndex, this.downloadPageSize,
+      this.downloadPaginationEnabled);
+    this.prefetchDownloadThumbnailRange(Math.max(0, start - offset), Math.max(0, end - offset));
   }
 
   private setVisibleTranslationRange(start: number, end: number): void {
@@ -2091,18 +2184,33 @@ export struct DownloadScene {
   }
 
   @Builder
+  private downloadListFooter() {
+    if (this.downloadPaginationEnabled && this.downloadJumpTotalPages() > 1) {
+      DownloadPaginationFooter({
+        currentPage: this.downloadJumpPageIndex + 1,
+        totalPages: this.downloadJumpTotalPages(),
+        onPrev: () => { this.goToDownloadPage(this.downloadJumpPageIndex - 1); },
+        onNext: () => { this.goToDownloadPage(this.downloadJumpPageIndex + 1); },
+        onJump: () => { this.openDownloadJumpPanel(); }
+      })
+    } else {
+      this.downloadListEdgeSpacer()
+    }
+  }
+
+  @Builder
   private downloadStandardList() {
     List({ space: 0, scroller: this.downloadScroller }) {
-      ListItemGroup({ header: this.downloadListTopPlaceholder() }) {
-        ForEach(this.visibleItems, (item: DownloadInfo, index: number) => {
+      ListItemGroup({ header: this.downloadListTopPlaceholder(), footer: this.downloadListFooter() }) {
+        LazyForEach(this.downloadListSource, (item: DownloadInfo, index: number) => {
           ListItem() {
-            this.downloadCardContent(item, index)
+            this.downloadCardContent(item, this.globalDownloadIndex(index))
           }
           .margin({ bottom: this.downloadCardGap() })
           .reuseId('download-card-item')
           .onVisibleAreaChange([0.0, 0.01], (visible: boolean, _ratio: number) => {
             this.downloadReorder.markVisible(item.gid, visible);
-            this.updateVisibleTranslationItem(index, visible);
+            this.updateVisibleTranslationItem(this.globalDownloadIndex(index), visible);
           })
           .animation({ duration: 220, curve: Curve.EaseOut })
           .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: Curve.EaseInOut }))
@@ -2116,7 +2224,7 @@ export struct DownloadScene {
     .onDrop((event: DragEvent) => { this.dropDownloadDrag(event); })
     .lanes(this.downloadColumnCount(), this.downloadCardGap())
     .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true, effectEdge: EffectEdge.START | EffectEdge.END })
-    .cachedCount(10)
+    .cachedCount(GALLERY_THUMBNAIL_CACHE_COUNT, true)
     .scrollBar(BarState.Auto)
     .padding({
       left: this.downloadContentPadding(),
@@ -2142,20 +2250,20 @@ export struct DownloadScene {
   @Builder
   private downloadThumbnailWaterFlow() {
     WaterFlow({
-      footer: this.downloadListEdgeSpacer(),
+      footer: this.downloadListFooter(),
       scroller: this.downloadScroller,
       layoutMode: WaterFlowLayoutMode.SLIDING_WINDOW
     }) {
-      ForEach(this.visibleItems, (item: DownloadInfo, index: number) => {
+      LazyForEach(this.downloadListSource, (item: DownloadInfo, index: number) => {
         FlowItem() {
-          this.downloadCardContent(item, index)
+          this.downloadCardContent(item, this.globalDownloadIndex(index))
         }
         .width('100%')
         .margin({ top: index < this.downloadColumnCount() ? this.downloadContentStartOffset() : 0 })
         .reuseId('download-thumb-flow-item')
         .onVisibleAreaChange([0.0, 0.01], (visible: boolean, _ratio: number) => {
           this.downloadReorder.markVisible(item.gid, visible);
-          this.updateVisibleTranslationItem(index, visible);
+          this.updateVisibleTranslationItem(this.globalDownloadIndex(index), visible);
         })
         .animation({ duration: 220, curve: Curve.EaseOut })
         .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: Curve.EaseInOut }))
@@ -2171,7 +2279,7 @@ export struct DownloadScene {
     .scrollBar(BarState.Auto)
     .width('100%')
     .height('100%')
-    .cachedCount(10)
+    .cachedCount(GALLERY_THUMBNAIL_CACHE_COUNT, true)
     .padding({
       left: this.downloadContentPadding(),
       right: this.downloadContentPadding()
@@ -2189,7 +2297,7 @@ export struct DownloadScene {
       this.handleDownloadListDidScroll();
     })
     .onScrollIndex((first: number, last: number) => {
-      this.setVisibleTranslationRange(first, last);
+      this.handleDownloadVisibleRange(first, last);
     })
     .onScrollStop(() => {
       this.rememberDownloadScrollOffset();
@@ -2215,14 +2323,23 @@ export struct DownloadScene {
       targetIndex = Math.min(position.anchorIndex, this.visibleItems.length - 1);
     }
     this.downloadFirstVisibleIndex = targetIndex;
+    if (this.downloadPaginationEnabled && targetIndex >= 0) {
+      const targetPage = Math.floor(targetIndex / Math.max(1, this.downloadPageSize));
+      if (targetPage !== this.downloadJumpPageIndex) {
+        this.downloadJumpPageIndex = targetPage;
+        this.syncDownloadListSource(false);
+      }
+    }
+    const localTarget = Math.max(0, targetIndex - downloadPageStartOffset(this.downloadJumpPageIndex,
+      this.downloadPageSize, this.downloadPaginationEnabled));
     this.downloadBrowsePositionRestored = true;
     this.restoringDownloadBrowsePosition = true;
     setTimeout(() => {
       if (targetIndex === position.anchorIndex && position.offset > 0) {
         this.downloadScroller.scrollTo({ xOffset: 0, yOffset: position.offset });
-      } else if (targetIndex > 0) {
-        const scrollIndex = galleryListMode() === 'Thumb' ? targetIndex :
-          Math.floor(targetIndex / Math.max(1, this.downloadColumnCount())) + 1;
+      } else if (localTarget > 0) {
+        const scrollIndex = galleryListMode() === 'Thumb' ? localTarget :
+          Math.floor(localTarget / Math.max(1, this.downloadColumnCount())) + 1;
         this.downloadScroller.scrollToIndex(scrollIndex);
       }
       setTimeout(() => {
@@ -2546,80 +2663,17 @@ export struct DownloadScene {
       }
 
       if (this.downloadJumpPanelVisible) {
-        PopupScrim({
-          showCutout: this.downloadJumpPopupHeight > 0,
-          positionedCutout: true,
-          cutoutX: this.downloadContentWidth > 0 ? Math.max(12, this.downloadContentWidth - 244) : 100,
-          cutoutY: this.viewportHeight > 0 ? Math.max(96, this.viewportHeight - 210) : 360,
-          cutoutWidth: 220,
-          cutoutHeight: this.downloadJumpPopupHeight,
-          cutoutRadius: uiRadius(8),
-          onDismiss: () => {
-            this.closeDownloadJumpPanel();
-          }
+        DownloadJumpOverlay({
+          currentPage: this.downloadJumpPageIndex + 1,
+          totalPages: this.downloadJumpTotalPages(),
+          draft: this.downloadJumpDraft,
+          contentWidth: this.downloadContentWidth,
+          viewportHeight: this.viewportHeight,
+          onDraftChange: (value: string) => { this.downloadJumpDraft = value; },
+          onSubmit: () => { this.submitDownloadJump(); },
+          onDismiss: () => { this.closeDownloadJumpPanel(); }
         })
-          .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseInOut }))
-          .zIndex(20)
-
-        Column({ space: 10 }) {
-          Text(uiText('Jump'))
-            .fontSize(15)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(themePrimaryText())
-            .width('100%')
-          Row({ space: 8 }) {
-            TextInput({ text: this.downloadJumpDraft, placeholder: (this.downloadJumpPageIndex + 1).toString() })
-              .height(uiSearchFieldHeight())
-              .layoutWeight(1)
-              .type(InputType.Number)
-              .fontColor(themePrimaryText())
-              .backgroundColor(themeFieldBackground())
-              .padding({ left: 10, right: 10 })
-              .borderRadius(uiRadius(uiSearchFieldHeight() / 2))
-              .onChange((value: string) => {
-                this.downloadJumpDraft = value;
-              })
-              .onSubmit(() => {
-                this.submitDownloadJump();
-                this.closeDownloadJumpPanel();
-              })
-            Text('/ ' + this.downloadJumpTotalPages().toString())
-              .fontSize(13)
-              .fontColor(themeSecondaryText())
-          }
-
-          Button(uiText('Jump'))
-            .height(36)
-            .width('100%')
-            .fontSize(13)
-            .fontColor(uiMaterialForegroundColor(themeOnPrimaryText()))
-            .backgroundColor(uiMaterialBackground(themePrimaryColor()))
-            .borderRadius(uiRadius(4))
-            .backgroundEffect(uiTransparentButtonBackgroundEffect())
-            .systemMaterial(uiButtonMaterial())
-            .onClick(() => {
-              this.submitDownloadJump();
-              this.closeDownloadJumpPanel();
-            })
-        }
-        .width(220)
-        .padding(12)
-        .backgroundColor(themeSurface())
-        .borderRadius(uiRadius(8))
-        .shadow({
-          radius: 12,
-          color: themeShadowColor(),
-          offsetX: 0,
-          offsetY: 4
-        })
-        .position({
-          x: this.downloadContentWidth > 0 ? Math.max(12, this.downloadContentWidth - 244) : 100,
-          y: this.viewportHeight > 0 ? Math.max(96, this.viewportHeight - 210) : 360
-        })
-        .onAreaChange((_oldArea: Area, newArea: Area) => {
-          this.downloadJumpPopupHeight = Number.parseFloat(newArea.height.toString());
-        })
-        .zIndex(21)
+          .zIndex(21)
       }
 
       if (this.statusFilterPanelVisible) {
