@@ -158,7 +158,7 @@ test('download pixels wait for both headers and grouping uses a persistent sprea
 test('header classification updates the spread before source rendering, but never regroups mid-swipe', () => {
   const watch = Function('return {' + method(scene, 'onReaderPreviewsChange') + '}.onReaderPreviewsChange;')();
   const calls = [];
-  const state = { cropWhiteBorders: false, readerWindowActive: true, swiperAnimating: false,
+  const state = { cropWhiteBorders: false, readerWindowActive: true, swiperAnimating: false, pageSlide: { running: false },
     syncReaderPreviewImageSizes: () => true, refreshPageGroups: () => calls.push('now'),
     schedulePageGroupRefresh: delay => calls.push(delay) };
   watch.call(state);
@@ -166,9 +166,13 @@ test('header classification updates the spread before source rendering, but neve
   state.swiperAnimating = true;
   watch.call(state);
   assert.deepEqual(calls, ['now', 0]);
+  state.swiperAnimating = false;
+  state.pageSlide.running = true;
+  watch.call(state);
+  assert.deepEqual(calls, ['now', 0, 0]);
   state.cropWhiteBorders = true;
   watch.call(state);
-  assert.equal(calls.length, 2, 'original header dimensions cannot override cropped dimensions');
+  assert.equal(calls.length, 3, 'original header dimensions cannot override cropped dimensions');
 });
 
 test('download settings wait for the cold-start store and ignore navigation during that wait', async () => {

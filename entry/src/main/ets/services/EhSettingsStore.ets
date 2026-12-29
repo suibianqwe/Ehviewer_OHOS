@@ -27,7 +27,7 @@ export const LOCAL_GALLERY_FILTER_SETTING_KEY: string = 'local_gallery_filter';
 export const LOCAL_RATING_FILTER_SETTING_KEY: string = 'local_rating_filter';
 export const LOCAL_PAGE_FILTER_SETTING_KEY: string = 'local_page_filter';
 const HISTORY_INFO_SIZE_OPTIONS: string[] = ['100', '500', '1000', '5000', '10000', '20000'];
-const DEVICE_LOCAL_SETTING_KEYS: string[] = ['download_location', 'download_public_root_path'];
+const DEVICE_LOCAL_SETTING_KEYS: string[] = ['download_location', 'download_public_root_path', 'sync_page_marks'];
 
 export interface SettingEntry {
   key: string;
@@ -133,6 +133,7 @@ export function defaultSettingEntries(): SettingEntry[] {
     { key: 'reader_standalone', value: 'On' },
     { key: MULTI_DEVICE_CONTINUATION_SETTING_KEY, value: 'Off' },
     { key: REMOTE_SYNC_WIFI_ONLY_KEY, value: 'Off' },
+    { key: 'sync_page_marks', value: 'Off' },
     { key: 'keep_screen_on', value: 'Off' },
     { key: 'gallery_show_clock', value: 'On' },
     { key: 'gallery_show_progress', value: 'On' },

@@ -156,10 +156,15 @@ export class ReaderPreviewModel {
   imageHeight: number = 1;
   centerX: number = 0.5;
   centerY: number = 0.5;
+  private alignmentX: number = 0.5;
+  private incomingDirection: number = 0;
+  gestureRevision: number = 0;
   private isPanning: boolean = false;
   private isPinching: boolean = false;
 
-  reset(): void {
+  reset(keepEntryEdge: boolean = false): void {
+    if (!keepEntryEdge) this.incomingDirection = 0;
+    this.gestureRevision++;
     this.currentScale = READER_BASE_SCALE;
     this.lastScale = READER_BASE_SCALE;
     this.currentOffsetX = 0;
@@ -185,7 +190,8 @@ export class ReaderPreviewModel {
     }
   }
 
-  setImageSize(width: number, height: number): void {
+  setImageSize(width: number, height: number, alignmentX: number = 0.5): void {
+    this.alignmentX = alignmentX;
     if (width > 0) {
       this.imageWidth = width;
     }
@@ -199,6 +205,8 @@ export class ReaderPreviewModel {
   }
 
   pinchStart(centerX: number, centerY: number): void {
+    this.incomingDirection = 0;
+    this.gestureRevision++;
     this.isPanning = false;
     this.isPinching = true;
     this.commit();
@@ -234,6 +242,8 @@ export class ReaderPreviewModel {
     if (this.isPinching) {
       return;
     }
+    this.incomingDirection = 0;
+    this.gestureRevision++;
     this.isPanning = true;
     this.commit();
   }
@@ -246,38 +256,75 @@ export class ReaderPreviewModel {
     this.currentOffsetY = this.maxOffsetY() > 0 ? this.lastOffsetY + offsetY : 0;
   }
 
-  pageTurnDirection(offsetX: number, offsetY: number, velocityX: number): number {
-    if (!this.isPanning) {
-      return 0;
-    }
-    if (Math.abs(velocityX) >= READER_PAGE_FLICK_SPEED) {
-      return Math.sign(velocityX);
-    }
-    if (Math.abs(offsetX) <= Math.abs(offsetY) * 1.15) {
-      return 0;
-    }
-    const direction = Math.sign(offsetX);
-    const draggedX = this.lastOffsetX + offsetX;
-    // Only the part of the drag past the image edge counts toward a page turn.
-    const overshoot = direction * draggedX - this.maxOffsetX();
-    const distance = Math.min(112, Math.max(48, this.componentWidth * 0.16));
-    return overshoot >= distance ? direction : 0;
+  // A 300 ms ease-out covers roughly 120 ms of travel at the release velocity.
+  private coast(velocity: number, extent: number): number {
+    if (!Number.isFinite(velocity) || Math.abs(velocity) < 40) return 0;
+    return Math.sign(velocity) * Math.min(extent * 0.85, Math.abs(velocity) * 0.12);
   }
 
-  panEnd(cancelled: boolean): void {
-    if (!this.isPanning) {
-      return;
-    }
-    this.isPanning = false;
-    if (cancelled) {
-      this.currentOffsetX = this.lastOffsetX;
-      this.currentOffsetY = this.lastOffsetY;
-    }
-    this.restrictBoundary();
+  private anchorX(): number {
+    return (this.componentWidth - this.imageWidth) * (this.alignmentX - 0.5);
+  }
+
+  private edgeX(direction: number): number {
+    const limit = this.maxOffsetX();
+    return limit > 0 ? direction * limit - this.anchorX() : 0;
+  }
+
+  boundedX(): number {
+    return Math.max(this.edgeX(-1), Math.min(this.edgeX(1), this.currentOffsetX));
+  }
+
+  dragBeyondEdge(): number {
+    return this.isPanning ? this.currentOffsetX - this.boundedX() : 0;
+  }
+
+  horizontalCoast(velocity: number): number {
+    return this.coast(velocity, this.componentWidth);
+  }
+
+  alignIncoming(direction: number): void {
+    // A left swipe reveals the left edge, which requires a positive image translation.
+    this.incomingDirection = direction;
+    this.currentOffsetX = this.edgeX(-direction);
     this.commit();
   }
 
+  pageTurnDirection(visibleFraction: number, velocityX: number): number {
+    const direction = Math.sign(this.dragBeyondEdge());
+    if (direction === 0 || visibleFraction <= 0) return 0;
+    const fast = direction * velocityX >= READER_PAGE_FLICK_SPEED;
+    return fast || visibleFraction >= 0.25 ? direction : 0;
+  }
+
+  panDestination(cancelled: boolean, velocityX: number, velocityY: number, turn: number): [number, number] {
+    const x = cancelled ? this.lastOffsetX : (turn === 0 ?
+      this.currentOffsetX + this.coast(velocityX, this.componentWidth) : this.edgeX(turn));
+    const y = cancelled ? this.lastOffsetY : this.currentOffsetY + this.coast(velocityY, this.componentHeight);
+    const limitY = this.maxOffsetY();
+    return [Math.max(this.edgeX(-1), Math.min(this.edgeX(1), x)), Math.max(-limitY, Math.min(limitY, y))];
+  }
+
+  setPanFrame(x: number, y: number): void {
+    this.isPanning = false;
+    this.currentOffsetX = x;
+    this.currentOffsetY = y;
+    this.commit();
+  }
+
+  panning(): boolean {
+    return this.isPanning;
+  }
+
+  panEnd(cancelled: boolean, velocityX: number = 0, velocityY: number = 0, turn: number = 0): void {
+    if (!this.isPanning) return;
+    const target = this.panDestination(cancelled, velocityX, velocityY, turn);
+    this.setPanFrame(target[0], target[1]);
+  }
+
   toggleDoubleTap(centerX: number, centerY: number): void {
+    this.incomingDirection = 0;
+    this.gestureRevision++;
     const fitScale = this.fitScreenScale();
     const zoomScale = this.clampScale(Math.max(READER_DOUBLE_TAP_SCALE, fitScale * 2));
     if (this.currentScale < fitScale - 0.01) {
@@ -326,6 +373,8 @@ export class ReaderPreviewModel {
   }
 
   zoomBy(factor: number): void {
+    this.incomingDirection = 0;
+    this.gestureRevision++;
     const target = this.clampScale(this.currentScale * factor);
     if (Math.abs(target - READER_BASE_SCALE) < 0.01) {
       this.reset();
@@ -337,6 +386,7 @@ export class ReaderPreviewModel {
   }
 
   setScale(target: number): void {
+    this.gestureRevision++;
     this.currentScale = this.clampScale(target);
     this.restrictBoundary();
     this.commit();
@@ -379,9 +429,9 @@ export class ReaderPreviewModel {
   }
 
   private restrictBoundary(): void {
-    const maxX = this.maxOffsetX();
     const maxY = this.maxOffsetY();
-    this.currentOffsetX = Math.max(-maxX, Math.min(maxX, this.currentOffsetX));
+    // Image dimensions and fixed scale may arrive after the page is brought on screen.
+    this.currentOffsetX = this.incomingDirection === 0 ? this.boundedX() : this.edgeX(-this.incomingDirection);
     this.currentOffsetY = Math.max(-maxY, Math.min(maxY, this.currentOffsetY));
   }
 }

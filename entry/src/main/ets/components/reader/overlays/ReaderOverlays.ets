@@ -36,6 +36,7 @@ import {
   uiReaderOptionButtonMaterial,
   uiRadius,
   uiSearchFieldHeight,
+  uiSegmentMaterial,
   uiTabHeight,
   uiTintedButtonMaterial
 } from '../../../shared/EhUiStyle';
@@ -138,38 +139,6 @@ struct ReaderProgressText {
 }
 
 @Component
-struct ReaderSliderBubble {
-  @Prop @Watch('onTextChange') text: string = '';
-  @State displayText: string = '';
-
-  aboutToAppear(): void {
-    this.displayText = this.text;
-  }
-
-  onTextChange(): void {
-    this.displayText = this.text;
-  }
-
-  build() {
-    Text(this.displayText)
-      .fontSize(14)
-      .fontWeight(FontWeight.Medium)
-      .fontColor(isHarmonyUiStyle() ? themePrimaryText() : Color.White)
-      .lineHeight(40)
-      .textAlign(TextAlign.Center)
-      .textVerticalAlign(TextVerticalAlign.CENTER)
-      .width(40)
-      .height(40)
-      .backgroundColor(uiReaderProgressBackgroundColor('#1F2937'))
-      .backgroundEffect(uiReaderProgressBackgroundEffect())
-      .borderRadius(uiRadius(20))
-      .borderWidth(1)
-      .borderColor(isHarmonyUiStyle() ? uiButtonHighlightBorderColor() : '#3F4756')
-      .shadow({ radius: 8, color: 'rgba(0,0,0,0.45)', offsetX: 0, offsetY: 2 })
-  }
-}
-
-@Component
 struct ReaderSliderPageText {
   @Prop text: string = '';
 
@@ -224,31 +193,95 @@ struct ReaderSliderTrack {
   @Prop totalPages: number = 0;
   @Prop reversed: boolean = false;
   onSliderChange: (value: number, mode: SliderChangeMode) => void = (_value: number, _mode: SliderChangeMode) => {};
-  onTrackWidthChange: (width: number) => void = (_width: number) => {};
+
+  @State private travel: number = 0;
+  @State private tipVisible: boolean = false;
+  private tipTimer: number = -1;
+
+  private fraction(): number {
+    return Math.max(0, Math.min(1, this.sliderLiveIndex / Math.max(1, this.totalPages - 1)));
+  }
+
+  private thumbOffset(): number {
+    return (this.fraction() - 0.5) * this.travel * (this.reversed ? -1 : 1);
+  }
+
+  private clearTipTimer(): void {
+    if (this.tipTimer >= 0) {
+      clearTimeout(this.tipTimer);
+      this.tipTimer = -1;
+    }
+  }
+
+  aboutToDisappear(): void {
+    this.clearTipTimer();
+  }
+
+  private handleChange(value: number, mode: SliderChangeMode): void {
+    this.clearTipTimer();
+    this.tipVisible = true;
+    if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+      // Keep the label through the final movement, including a tap or a spread snap.
+      this.tipTimer = setTimeout(() => {
+        this.tipVisible = false;
+        this.tipTimer = -1;
+      }, 260);
+    }
+    this.onSliderChange(value, mode);
+  }
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
+      // The visible native thumb must receive the gesture for interactive material feedback.
       Slider({
         value: this.sliderLiveIndex,
         min: 0,
-        max: Math.max(0, this.totalPages - 1),
+        max: Math.max(1, this.totalPages - 1),
         step: 1,
+        style: SliderStyle.OutSet,
         reverse: this.reversed
       })
         .width('100%')
         .height(36)
+        .systemMaterial(uiSegmentMaterial())
         .enabled(this.totalPages > 1)
         .onChange((value: number, mode: SliderChangeMode) => {
-          this.onSliderChange(value, mode);
+          this.handleChange(value, mode);
         })
+
+      Stack({ alignContent: Alignment.Center }) {
+        Text((this.sliderLiveIndex + 1).toString())
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(isHarmonyUiStyle() ? themePrimaryText() : Color.White)
+          .textAlign(TextAlign.Center)
+          .maxLines(1)
+          .constraintSize({ minWidth: 40 })
+          .padding({ left: 6, right: 6 })
+          .height(40)
+          .backgroundColor(uiReaderProgressBackgroundColor('#1F2937'))
+          .backgroundEffect(uiReaderProgressBackgroundEffect())
+          .borderRadius(uiRadius(20))
+          .border({ width: 1, color: uiButtonHighlightBorderColor() })
+          .shadow({ radius: 8, color: '#55000000', offsetY: 2 })
+          .translate({ y: -59 })
+          .opacity(this.tipVisible ? 1 : 0)
+          .animation({ duration: 100, curve: Curve.EaseOut })
+      }
+      .width(80)
+      .height(50)
+      .clip(false)
+      .translate({ x: this.thumbOffset() })
+      .animation({ duration: 100, curve: Curve.EaseOut })
+      .hitTestBehavior(HitTestMode.None)
+      .accessibilityLevel('no-hide-descendants')
     }
     .layoutWeight(1)
     .height(50)
-    .onAreaChange((_oldArea: Area, newArea: Area) => {
-      const width = newArea.width as number;
-      if (width > 0 && !Number.isNaN(width)) {
-        this.onTrackWidthChange(width);
-      }
+    .clip(false)
+    .onAreaChange((_old: Area, area: Area) => {
+      // Horizontal OutSet reserves 9 vp at each end for the default thumb.
+      this.travel = Math.max(0, Number(area.width) - 18);
     })
   }
 }
@@ -262,7 +295,6 @@ struct ReaderSliderBar {
   @Prop autoTransferPlaying: boolean = false;
   @Prop autoTransferEnabled: boolean = false;
   onSliderChange: (value: number, mode: SliderChangeMode) => void = (_value: number, _mode: SliderChangeMode) => {};
-  onTrackWidthChange: (width: number) => void = (_width: number) => {};
   onToggleAutoTransfer: () => void = () => {};
 
   build() {
@@ -273,8 +305,7 @@ struct ReaderSliderBar {
         sliderLiveIndex: this.sliderLiveIndex,
         totalPages: this.totalPages,
         reversed: this.reversed,
-        onSliderChange: this.onSliderChange,
-        onTrackWidthChange: this.onTrackWidthChange
+        onSliderChange: this.onSliderChange
       })
 
       ReaderAutoTransferButton({
@@ -292,10 +323,6 @@ struct ReaderSliderBar {
 @Component
 export struct ReaderSliderPanel {
   @Prop progressText: string = '';
-  @Prop sliderDragging: boolean = false;
-  @Prop sliderPageText: string = '';
-  @Prop sliderBubbleX: number = 0;
-  @Prop sliderTrackWidth: number = 1;
   @Prop sliderLiveIndex: number = 0;
   @Prop totalPages: number = 0;
   @Prop reversed: boolean = false;
@@ -304,23 +331,11 @@ export struct ReaderSliderPanel {
   @Prop autoTransferEnabled: boolean = false;
   onDismiss: () => void = () => {};
   onSliderChange: (value: number, mode: SliderChangeMode) => void = (_value: number, _mode: SliderChangeMode) => {};
-  onTrackWidthChange: (width: number) => void = (_width: number) => {};
   onToggleAutoTransfer: () => void = () => {};
-
-  private sliderBubbleLeft(): number {
-    const bubbleSize = 40;
-    const maxLeft = Math.max(0, this.sliderTrackWidth - bubbleSize);
-    return Math.max(0, Math.min(maxLeft, this.sliderBubbleX - bubbleSize / 2));
-  }
 
   private panelHeight(): number {
     return READER_SLIDER_BAR_HEIGHT + READER_SLIDER_PANEL_TOP_PADDING +
       READER_SLIDER_PANEL_BOTTOM_PADDING + Math.max(0, this.bottomInset);
-  }
-
-  private bubbleBottomMargin(): number {
-    // Bubble sits just above the panel's top edge, completely clear of the panel background.
-    return this.panelHeight() + 4;
   }
 
   build() {
@@ -334,27 +349,6 @@ export struct ReaderSliderPanel {
         .hitTestBehavior(HitTestMode.Transparent)
         .zIndex(0)
 
-      if (this.sliderDragging) {
-        Row() {
-          Blank()
-            .width(54)
-          Stack() {
-            ReaderSliderBubble({ text: this.sliderPageText })
-              .position({ x: this.sliderBubbleLeft(), y: 0 })
-          }
-          .layoutWeight(1)
-          .height(40)
-          Blank()
-            .width(50)
-        }
-        .width('100%')
-        .height(40)
-        .padding({ left: 10, right: 10 })
-        .offset({ y: -this.bubbleBottomMargin() })
-        .zIndex(2)
-        .hitTestBehavior(HitTestMode.None)
-      }
-
       Column() {
         ReaderSliderBar({
           progressText: this.progressText,
@@ -364,7 +358,6 @@ export struct ReaderSliderPanel {
           autoTransferPlaying: this.autoTransferPlaying,
           autoTransferEnabled: this.autoTransferEnabled,
           onSliderChange: this.onSliderChange,
-          onTrackWidthChange: this.onTrackWidthChange,
           onToggleAutoTransfer: this.onToggleAutoTransfer
         })
       }
@@ -379,7 +372,7 @@ export struct ReaderSliderPanel {
       .backgroundColor(uiReaderProgressBackgroundColor('#CC111827'))
       .backgroundEffect(uiReaderProgressBackgroundEffect())
       .borderRadius({ topLeft: uiRadius(24), topRight: uiRadius(24) })
-      .clip(true)
+      .clip(false)
       .zIndex(1)
     }
     .width('100%')

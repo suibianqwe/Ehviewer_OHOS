@@ -1,3 +1,5 @@
+import { isPendingDownloadFile, needsMirrorUpload } from './DownloadFileNames';
+import { PageMark, pageMarks, PAGE_MARK_SECTION, PAGE_MARK_VERSION, syncPageMarksEnabled } from './PageMarkStore';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { deviceInfo, settings } from '@kit.BasicServicesKit';
@@ -339,10 +341,12 @@ export class RemoteStorageSyncService {
       let remoteApplied = false;
       let legacyHistorySeen = false;
       const remoteHistoryShards: RemoteSyncServerTime[] = [];
-      if (pullRemote) {
+      await ehSettingsStore.ensureLoaded(context);
+      if (pullRemote || (syncPageMarksEnabled() && this.serverTimeFor(PAGE_MARK_SECTION) <= 0)) {
         this.lastShardPullAt = Date.now();
         await this.mergeRemoteTombstones(context, client);
         const listing = await client.list(SYNC_FOLDER);
+        if (!listing.ok && syncPageMarksEnabled()) throw new Error('Failed to list remote data');
         if (listing.ok) {
           for (let i = 0; i < listing.entries.length; i++) {
             const entry = listing.entries[i];
@@ -366,6 +370,7 @@ export class RemoteStorageSyncService {
               legacyHistorySeen = true;
             }
             // 远端时间戳不新于记录说明该分区未变化，跳过下载。
+            if (sectionName === PAGE_MARK_SECTION && !syncPageMarksEnabled()) continue;
             const recorded = this.serverTimeFor(sectionName);
             if (recorded > 0 && entry.modifiedAt > 0 && entry.modifiedAt <= recorded) {
               continue;
@@ -895,6 +900,7 @@ export class RemoteStorageSyncService {
       if (entry.isDirectory || !entry.name.endsWith('.json')) {
         continue;
       }
+      if (entry.name === PAGE_MARK_SECTION + '.json' && !syncPageMarksEnabled()) continue;
       next.push({ name: entry.name.substring(0, entry.name.length - 5), time: entry.modifiedAt });
     }
     this.serverTimes = next;
@@ -939,6 +945,10 @@ export class RemoteStorageSyncService {
           ehSettingsStore.getValue(TRANSLATION_CUSTOM_PROMPTS_KEY, '[]')))
       }
     ];
+    if (syncPageMarksEnabled()) {
+      await pageMarks.ready(context);
+      sections.push(this.sectionFromPayload(PAGE_MARK_SECTION, pageMarks.exportItems()));
+    }
     const historySections = this.buildHistorySections(historySlice);
     for (let i = 0; i < historySections.length; i++) {
       sections.push(historySections[i]);
@@ -1045,6 +1055,7 @@ export class RemoteStorageSyncService {
   private async applySection(context: common.UIAbilityContext, client: WebDavClient, name: string): Promise<void> {
     const file = await client.getText(SYNC_FOLDER + '/' + name + '.json');
     if (!file.ok || file.text.length === 0) {
+      if (name === PAGE_MARK_SECTION) throw new Error('Failed to read remote page marks');
       return;
     }
     let content = file.text;
@@ -1066,6 +1077,10 @@ export class RemoteStorageSyncService {
       if (name === 'settings') {
         ehSettingsStore.importEntries(JSON.parse(content) as SettingEntry[]);
         await ehSettingsStore.save(context);
+      } else if (name === PAGE_MARK_SECTION) {
+        const marks = JSON.parse(content) as PageMark[];
+        if (!Array.isArray(marks)) throw new Error('Invalid page marks');
+        await pageMarks.merge(context, marks, true, this.tombstoneRecords(PAGE_MARK_SECTION));
       } else if (name === 'bookmarks') {
         ehBookmarkStore.importBackupItems(JSON.parse(content) as SearchBookmarkBackupInfo[]);
         await ehBookmarkStore.save(context);
@@ -1149,6 +1164,7 @@ export class RemoteStorageSyncService {
         await ehDownloadStore.save(context);
       }
     } catch (error) {
+      if (name === PAGE_MARK_SECTION) throw new Error('Failed to merge remote page marks');
       logRemoteStorageError('sync section ' + name + ' apply failed: ' +
         (error instanceof Error ? error.message : String(error)));
     }
@@ -1216,6 +1232,8 @@ export class RemoteStorageSyncService {
     }
 
     let bookmarksChanged = false;
+    const markRecords = this.tombstoneRecords(PAGE_MARK_SECTION);
+    if (syncPageMarksEnabled() && markRecords.length > 0) await pageMarks.merge(context, [], true, markRecords);
     const bookmarkRecords = this.tombstoneRecords(SYNC_SECTION_BOOKMARKS);
     if (bookmarkRecords.length > 0) {
       const bookmarks = ehBookmarkStore.getBackupItems();
@@ -1527,6 +1545,7 @@ export class RemoteStorageSyncService {
           break;
         }
         const fileName = fileNames[j];
+        if (isPendingDownloadFile(fileName)) continue;
         const localPath = localDir + '/' + fileName;
         let size = 0;
         let mtime = 0;
@@ -1543,14 +1562,8 @@ export class RemoteStorageSyncService {
           continue;
         }
         const remoteEntry = manifestByPath.get(galleryName + '/' + fileName);
-        if (remoteEntry !== undefined) {
-          if (remoteEntry.size === size) {
-            continue;
-          }
-          // Size differs: keep whichever side is newer, never overwrite a newer remote file.
-          if (remoteEntry.mtime > mtime) {
-            continue;
-          }
+        if (remoteEntry !== undefined && !needsMirrorUpload(fileName, size, mtime, remoteEntry.size, remoteEntry.mtime)) {
+          continue;
         }
         pending.push(fileName);
         pendingBytes += size;
@@ -2129,6 +2142,7 @@ export class RemoteStorageSyncService {
     const parts: string[] = [
       ehSettingsStore.getTransferEntries().length.toString(),
       ehBookmarkStore.getBackupItems().length.toString(),
+      syncPageMarksEnabled() ? (AppStorage.get<number>(PAGE_MARK_VERSION) ?? 0).toString() : 'off',
       ehFilterStore.getRules().length.toString(),
       ehCommentBlacklistStore.getBackupItems().length.toString(),
       ehSearchHistoryStore.getKeywords().length.toString(),
@@ -2275,6 +2289,7 @@ export class RemoteStorageSyncService {
     if (name === 'searchHistory') {
       return uiText('Search history');
     }
+    if (name === PAGE_MARK_SECTION) return uiText('Marked pages');
     if (name === 'browsePositions') {
       return uiText('Browse positions');
     }

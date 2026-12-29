@@ -12,8 +12,8 @@
 
 请在 [GitHub Releases](https://github.com/suibianqwe/Ehviewer_OHOS/releases) 下载最新的未签名 HAP，可使用 [小白调试助手](https://github.com/likuai2010/auto-installer) 安装。
 
-- 当前版本 `0.7.8`
-- 安装包 [`EhViewer_OHOS_0.7.8.hap`](https://github.com/suibianqwe/Ehviewer_OHOS/releases/download/v0.7.8/EhViewer_OHOS_0.7.8.hap)
+- 当前版本 `0.7.9`
+- 安装包 [`EhViewer_OHOS_0.7.9.hap`](https://github.com/suibianqwe/Ehviewer_OHOS/releases/download/v0.7.9/EhViewer_OHOS_0.7.9.hap)
 - 目标 API：`26.0.0`
 - 兼容 API：`6.0.0(20)`
 
@@ -42,6 +42,16 @@ API 20 起可安装；低于 API 23 的设备会自动跳过不兼容的 SNI 域
 - 迁移：支持 JSON/安卓数据库导入、原 EhViewer 下载目录恢复，以及阅读进度、应用设置、登录 Cookie、收藏、书签、图片文件和评论黑名单的 Wi-Fi 直连多选传输；本机 `igneous` 不会导出或被传入值覆盖。
 - 个性化：支持简体中文、繁体中文、明暗主题、多种主题色、标签翻译、过滤规则、评论黑名单和隐私保护。
 - 网络：支持系统/HTTP/SOCKS5 代理、DoH、内置 Hosts、SNI 域名前置、直连检测和网络诊断。
+
+## 0.7.9 更新
+
+- 条漫模式支持跨图片双指缩放，整条漫画同步缩放和横向拖动。
+- 分页阅读增加拖动惯性。松手时已经露出相邻页，才会根据露出比例或横向速度翻页。左滑进入新页左侧，右滑进入新页右侧。阅读进度条跟随阅读方向。
+- 下载列表支持分页、跳页和常驻分页栏，可选择本页或全部筛选结果。优化大列表滚动、封面预加载和手动排序。
+- 下载时保存画廊封面和详情信息，离线时可查看已保存的标签和文件大小。优化下载图片复制和阅读器图片保存。
+- JSON 备份和 Wi-Fi 直连支持单页书签、页面收藏、备注及下载手动排序。可在「设置 → 下载」中单独开启 WebDAV 页面标记同步。
+- ZIP 导出改为异步复制并校验文件，复制不完整时会提示失败。修复 WebDAV 镜像可能漏传大小未变的封面和详情更新的问题。
+- 修复翻页时已预加载的图片短暂闪烁、快速按音量键后持续翻页、原图下载误取外链导致 404，以及分栏切换画廊时评论区可能崩溃的问题。
 
 ## 0.7.8 更新
 

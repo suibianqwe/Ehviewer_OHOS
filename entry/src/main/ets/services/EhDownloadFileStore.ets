@@ -1,3 +1,4 @@
+import { isPendingDownloadFile } from './DownloadFileNames';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { zlib } from '@kit.BasicServicesKit';
@@ -270,15 +271,15 @@ export class EhDownloadFileStore {
       for (let i = 0; i < galleries.length; i++) {
         const source = this.downloadedGalleryDirectory(context, galleries[i]);
         if (source.length === 0 || !isDirectory(source)) {
-          continue;
+          throw new Error('Selected downloaded folders are missing');
         }
         const target = uniqueChildPath(stagingRoot, pathBaseName(source));
-        const copied = copyDirectoryTree(source, target);
+        const copied = await copyDirectoryTreeAsync(source, target, null);
         if (copied.files > 0) {
           folders++;
           files += copied.files;
         } else {
-          removeDirectoryTree(target);
+          throw new Error('Selected download folder is empty');
         }
       }
 
@@ -295,6 +296,7 @@ export class EhDownloadFileStore {
         removeFileQuietly(zipPath);
         await zlib.compressFile(stagingRoot, zipPath, options);
       } catch (error) {
+        removeFileQuietly(zipPath);
         throw new Error('Zip compression failed: ' + String(error));
       }
       const bytes = this.statFileSize(zipPath);
@@ -305,7 +307,7 @@ export class EhDownloadFileStore {
         bytes: bytes
       };
     } finally {
-      removeDirectoryTree(stagingRoot);
+      await removeDirectoryTreeAsync(stagingRoot).catch(() => {});
     }
   }
 
@@ -750,7 +752,7 @@ export class EhDownloadFileStore {
 
   writeTransferredImageChunk(directory: string, fileName: string, offset: number, data: ArrayBuffer): number {
     const safeName = pathBaseName(fileName);
-    if (safeName !== fileName || !isSupportedImageFile(safeName) || offset < 0) {
+    if (safeName !== fileName || (!isSupportedImageFile(safeName) && safeName !== GALLERY_THUMBNAIL_FILENAME) || offset < 0) {
       throw new Error('Invalid transferred image path');
     }
     ensureDirectory(directory);
@@ -2092,7 +2094,7 @@ async function scanDirectoryTreeAsync(path: string): Promise<DownloadDirectorySc
 }
 
 async function copyDirectoryTreeAsync(source: string, target: string,
-  progress: DownloadMigrationProgressState): Promise<DownloadDirectoryScanResult> {
+  progress: DownloadMigrationProgressState | null): Promise<DownloadDirectoryScanResult> {
   try {
     const stat = await fs.stat(source);
     if (!stat.isDirectory()) {
@@ -2105,22 +2107,25 @@ async function copyDirectoryTreeAsync(source: string, target: string,
       if (copiedStat.size !== stat.size || sourceAfterCopy.size !== stat.size || sourceAfterCopy.mtime !== stat.mtime) {
         throw new Error('Download file changed or copy is incomplete');
       }
-      progress.copiedFiles.push({ source: source, target: target, size: stat.size, mtime: stat.mtime });
-      progress.files++;
-      progress.bytes += stat.size;
-      reportDownloadMigrationProgress(progress, progress.files >= progress.totalFiles);
+      if (progress !== null) {
+        progress.copiedFiles.push({ source: source, target: target, size: stat.size, mtime: stat.mtime });
+        progress.files++;
+        progress.bytes += stat.size;
+        reportDownloadMigrationProgress(progress, progress.files >= progress.totalFiles);
+      }
       return { directories: 0, files: 1, bytes: stat.size };
     }
     if (exists(target) && !isDirectory(target)) {
       await removeDirectoryTreeAsync(target);
     }
     ensureDirectory(target);
-    progress.copiedDirectories.push(source);
+    if (progress !== null) progress.copiedDirectories.push(source);
     let directories = 1;
     let files = 0;
     let bytes = 0;
     const names = await fs.listFile(source);
     for (let i = 0; i < names.length; i++) {
+      if (progress === null && isPendingDownloadFile(names[i])) continue;
       const copied = await copyDirectoryTreeAsync(source + '/' + names[i], target + '/' + names[i], progress);
       directories += copied.directories;
       files += copied.files;
@@ -2128,6 +2133,7 @@ async function copyDirectoryTreeAsync(source: string, target: string,
     }
     return { directories: directories, files: files, bytes: bytes };
   } catch (error) {
+    if (progress === null) throw new Error('Incomplete download archive: ' + pathBaseName(source));
     throw new Error('Download migration copy failed at ' + source + ': ' + String(error));
   }
 }

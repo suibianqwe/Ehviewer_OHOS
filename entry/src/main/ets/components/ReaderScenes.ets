@@ -1,3 +1,4 @@
+import { ReaderPageSlide } from './reader/core/ReaderPageSlide';
 import { ReaderContinuousZoom } from './reader/core/ReaderContinuousZoom';
 import { PageMark, pageMarks } from '../services/PageMarkStore';
 import { PageMarkPanel } from './PageMarkPanel';
@@ -79,7 +80,6 @@ import {
 } from '../shared/EhUiStyle';
 import {
   READER_BASE_SCALE,
-  READER_PAN_SETTLE_DURATION,
   READER_MAX_SCALE,
   READER_MIN_SCALE,
   READER_OFFSCREEN_RENDER_SCREEN_COUNT,
@@ -118,8 +118,7 @@ import {
   READER_TRANSLATION_BUTTON_SIZE,
   READER_TRANSLATION_BUTTON_EDGE,
   READER_AXIS_PAGE_INTERVAL,
-  readerSliderBubbleX,
-  ReaderVolumeKeyRepeater,
+  ReaderVolumeKeyHandler,
   volumeKeyActionSubscription,
   mediaAssetTitle,
   ReaderPageState,
@@ -186,7 +185,6 @@ export struct ReaderScene {
   @State sliderVisible: boolean = false;
   @State sliderLiveIndex: number = 0;
   @State sliderDragging: boolean = false;
-  @State sliderTrackWidth: number = 1;
   @State readerLayoutWidth: number = 0;
   @State readerLayoutHeight: number = 0;
   @State readerAvoidAreaReady: boolean = false;
@@ -201,6 +199,9 @@ export struct ReaderScene {
   @State viewportCommand: string = '';
   @State viewportCommandVersion: number = 0;
   @State readerPageImageSizeRevision: number = 0;
+  private applyPairedFrame = (x: number, y: number): void => {
+    this.pairedImageModel.setPanFrame(x, y);
+  };
   @State pairedImageModel: ReaderPreviewModel = new ReaderPreviewModel();
   @State pairedJoining: boolean = false;
   @State comicTranslationButtonX: number = 0;
@@ -237,6 +238,15 @@ export struct ReaderScene {
   private pageGroupRefreshPending: boolean = false;
   private imageProcessingPrefetchTimer: number = -1;
   private swiperAnimating: boolean = false;
+  @State pageSlide: ReaderPageSlide = new ReaderPageSlide({
+    active: () => this.readerWindowActive && !this.swiperVertical,
+    index: () => this.currentIndex,
+    width: () => this.readerLayoutWidth,
+    neighbor: (direction: number) => this.slideNeighbor(direction),
+    isPaired: (target: number) => this.shouldPairPage(target) && this.pairedPageGroupMounted(target),
+    commit: (target: number) => { this.jumpTo(target, false); },
+    ui: () => this.getUIContext()
+  });
   private swiperSourceSyncTarget: number = -1;
   private swiperSourceSyncRevision: number = 0;
   private swiperSourceSyncTimer: number = -1;
@@ -334,7 +344,7 @@ export struct ReaderScene {
   };
   private volumeUpRegistered: boolean = false;
   private volumeDownRegistered: boolean = false;
-  private volumeKeyRepeater: ReaderVolumeKeyRepeater = new ReaderVolumeKeyRepeater();
+  private volumeKeyHandler: ReaderVolumeKeyHandler = new ReaderVolumeKeyHandler();
   private transientDisappearCleanupTimer: number = -1;
   private unregisterEmbeddedBackHandler: () => void = () => {};
   private readerBackHandlerInstalled: boolean = false;
@@ -346,7 +356,7 @@ export struct ReaderScene {
   };
   private readerWindowEventCallback: (event: window.WindowEventType) => void = (event: window.WindowEventType) => {
     this.readerWindowFocused = event === window.WindowEventType.WINDOW_ACTIVE || event === window.WindowEventType.WINDOW_SHOWN;
-    if (!this.readerWindowFocused) this.volumeKeyRepeater.stop();
+    if (!this.readerWindowFocused) this.volumeKeyHandler.reset();
   };
 
   aboutToAppear(): void {
@@ -401,6 +411,7 @@ export struct ReaderScene {
   }
 
   aboutToDisappear(): void {
+    this.pageSlide.clear();
     if (this.restoreAppChromeOnExit && isEmbeddedReaderActive()) {
       this.scheduleTransientDisappearCleanup();
       return;
@@ -679,7 +690,7 @@ export struct ReaderScene {
     if (!this.cropWhiteBorders && this.syncReaderPreviewImageSizes()) {
       // Local headers are published before the page source. Apply the grouping
       // in that same prop update, not after pixels have painted as a single page.
-      if (this.readerWindowActive && !this.swiperAnimating) {
+      if (this.readerWindowActive && !this.swiperAnimating && !this.pageSlide.running) {
         this.refreshPageGroups();
       } else {
         this.schedulePageGroupRefresh(0);
@@ -978,7 +989,7 @@ export struct ReaderScene {
         this.pageGroupRefreshPending = false;
         return;
       }
-      if (this.swiperAnimating) {
+      if (this.swiperAnimating || this.pageSlide.running) {
         this.schedulePageGroupRefresh(60);
         return;
       }
@@ -1422,7 +1433,7 @@ export struct ReaderScene {
   }
 
   private showSlider(): void {
-    this.volumeKeyRepeater.stop();
+    this.volumeKeyHandler.reset();
     this.imageActionsVisible = false;
     this.sliderLiveIndex = this.clampReaderPageIndex(this.currentIndex);
     this.sliderDragging = false;
@@ -1444,7 +1455,7 @@ export struct ReaderScene {
   }
 
   private showMenu(): void {
-    this.volumeKeyRepeater.stop();
+    this.volumeKeyHandler.reset();
     this.imageActionsVisible = false;
     this.menuScreenRotation = readerScreenRotationSetting();
     this.menuReadingDirection = normalizeReadingDirectionOption(ehSettingsStore.getValue('reading_direction', 'Right to left'));
@@ -1967,7 +1978,7 @@ export struct ReaderScene {
   }
 
   private unregisterVolumePageKeys(): void {
-    this.volumeKeyRepeater.stop();
+    this.volumeKeyHandler.reset();
     if (this.volumeUpRegistered) {
       try { inputConsumer.off('keyPressed', this.volumeUpCallback); } catch (error) {}
       this.volumeUpRegistered = false;
@@ -1985,17 +1996,13 @@ export struct ReaderScene {
 
   private handleVolumePageKey(event: InputKeyEvent): void {
     if (!this.canHandleVolumePageKey()) {
-      this.volumeKeyRepeater.stop();
+      this.volumeKeyHandler.reset();
       return;
     }
     const supportsRelease = (event.key.code === KeyCode.KEYCODE_VOLUME_UP ?
       this.volumeUpConfig.action : this.volumeDownConfig.action) === 2;
-    this.volumeKeyRepeater.handleEvent(event.key.code, event.action, supportsRelease,
+    this.volumeKeyHandler.handleEvent(event.key.code, event.action, supportsRelease,
       (keyCode: number, smooth: boolean) => {
-        if (!this.canHandleVolumePageKey()) {
-          this.volumeKeyRepeater.stop();
-          return;
-        }
         const reversed = ehSettingsStore.getValue('reverse_volume_page', 'Off') === 'On';
         if (keyCode === KeyCode.KEYCODE_VOLUME_UP) {
           if (reversed) this.nextReaderPage(smooth); else this.previousReaderPage(smooth);
@@ -2216,7 +2223,7 @@ export struct ReaderScene {
   }
 
   private showImageActions(index: number = this.currentIndex): void {
-    this.volumeKeyRepeater.stop();
+    this.volumeKeyHandler.reset();
     if (readerDisplayImageUrl(this.pageForIndex(index), this.preferOriginal).length === 0) {
       return;
     }
@@ -2700,14 +2707,6 @@ export struct ReaderScene {
     return Math.max(0, Math.min(total - 1, Math.round(value)));
   }
 
-  private sliderBubbleX(): number {
-    return readerSliderBubbleX(this.sliderTrackWidth, this.sliderLiveIndex, this.totalPages, this.swiperReversed);
-  }
-
-  private sliderPageText(): string {
-    return (this.sliderLiveIndex + 1).toString();
-  }
-
   private onProgressSliderChange(value: number, mode: SliderChangeMode): void {
     this.clearSliderTimer();
     this.sliderDragging = mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving;
@@ -2730,6 +2729,7 @@ export struct ReaderScene {
     if (target === this.currentIndex) {
       return;
     }
+    this.pageSlide.clear();
     this.resetPairedViewport();
     this.resetActiveImageSize();
     this.currentIndex = target;
@@ -3262,18 +3262,19 @@ export struct ReaderScene {
         this.rememberPageImageSize(index + offset, width, height);
         if (index + offset === this.currentIndex) this.onActiveImageSizeChange(width, height);
       },
-      onPageSwipe: (direction: number) => {
-        if (index === this.currentIndex) this.animatePageSwipe(direction);
+      onPageModel: (model: ReaderPreviewModel, mounted: boolean) => {
+        this.pageSlide.mount(index, model, mounted);
+      },
+      onPageDrag: (model: ReaderPreviewModel) => {
+        if (index === this.currentIndex) this.pageSlide.drag(model);
+      },
+      onPageRelease: (model: ReaderPreviewModel, event: GestureEvent | undefined, render: (x: number, y: number) => void) => {
+        if (index === this.currentIndex) this.pageSlide.release(model, event, render);
+        else model.panEnd(true);
       }
     })
       .width('100%')
       .height('100%')
-  }
-
-  private settlePairedPan(cancelled: boolean): void {
-    this.getUIContext().animateTo({ duration: READER_PAN_SETTLE_DURATION, curve: Curve.EaseOut, expectedFrameRateRange: this.motionRate }, () => {
-      this.pairedImageModel.panEnd(cancelled);
-    });
   }
 
   @Builder
@@ -3298,21 +3299,18 @@ export struct ReaderScene {
               })
               .onActionUpdate((event: GestureEvent) => {
                 this.pairedImageModel.panUpdate(event.offsetX, event.offsetY);
+                this.pageSlide.drag(this.pairedImageModel);
               })
               .onActionEnd((event: GestureEvent) => {
-                const direction = this.pairedImageModel.pageTurnDirection(event.offsetX, event.offsetY, event.velocityX);
-                this.pairedImageModel.panUpdate(event.offsetX, event.offsetY);
-                this.settlePairedPan(false);
-                if (direction !== 0 && this.pairedGestureReady()) {
-                  this.animatePageSwipe(direction);
-                }
+                this.pageSlide.release(this.pairedImageModel, this.pairedGestureReady() ? event : undefined, this.applyPairedFrame);
               })
               .onActionCancel(() => {
-                this.settlePairedPan(true);
+                this.pageSlide.release(this.pairedImageModel, undefined, this.applyPairedFrame);
               }),
             PinchGesture({ fingers: 2, distance: 1 })
               .onActionStart((event: GestureEvent) => {
                 this.pairedImageModel.pinchStart(event.pinchCenterX, event.pinchCenterY);
+                this.pageSlide.drag(this.pairedImageModel);
                 this.reportPairedViewportState(this.currentIndex);
               })
               .onActionUpdate((event: GestureEvent) => {
@@ -3349,7 +3347,7 @@ export struct ReaderScene {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.currentReaderBackgroundColor())
+    .translate({ x: this.pageSlide.offsetFor(index, this.currentIndex) })
   }
 
   build() {
@@ -3447,7 +3445,7 @@ export struct ReaderScene {
           configureReaderSwiper(this.getUIContext(), this.motionRate);
         })
         .index(this.visualIndexForPageIndex(this.currentIndex))
-        .cachedCount(this.readerRenderScreenCacheCount())
+        .cachedCount(this.readerRenderScreenCacheCount(), true)
         .indicator(false)
         .loop(false)
         .autoPlay(false)
@@ -3526,10 +3524,6 @@ export struct ReaderScene {
       if (this.sliderVisible) {
         ReaderSliderPanel({
           progressText: this.progressText(),
-          sliderDragging: this.sliderDragging,
-          sliderPageText: this.sliderPageText(),
-          sliderBubbleX: this.sliderBubbleX(),
-          sliderTrackWidth: this.sliderTrackWidth,
           sliderLiveIndex: this.sliderLiveIndex,
           totalPages: this.totalPages,
           reversed: this.swiperReversed,
@@ -3541,9 +3535,6 @@ export struct ReaderScene {
           },
           onSliderChange: (value: number, mode: SliderChangeMode) => {
             this.onProgressSliderChange(value, mode);
-          },
-          onTrackWidthChange: (width: number) => {
-            this.sliderTrackWidth = width;
           },
           onToggleAutoTransfer: () => {
             this.toggleAutoTransferPlayback();
@@ -3873,7 +3864,7 @@ export struct ReaderScene {
     .focusable(true)
     .defaultFocus(true)
     .focusOnTouch(true)
-    .onBlur(() => { this.volumeKeyRepeater.stop(); })
+    .onBlur(() => { this.volumeKeyHandler.reset(); })
     .onKeyEvent((event: KeyEvent): boolean => {
       return this.handleReaderKeyEvent(event);
     })
@@ -3887,6 +3878,7 @@ export struct ReaderScene {
       let layoutChanged = false;
       const width = newArea.width as number;
       if (width > 0 && !Number.isNaN(width) && Math.abs(this.readerLayoutWidth - width) >= 1) {
+        this.pageSlide.clear();
         this.readerLayoutWidth = width;
         layoutChanged = true;
       }
@@ -3912,21 +3904,12 @@ export struct ReaderScene {
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 
-  private animatePageSwipe(direction: number): void {
+  private slideNeighbor(direction: number): number {
     if (direction === 0 || !this.readerWindowActive || this.readerControlOverlayVisible() ||
-      this.swiperAnimating || this.swiperSourceSyncTarget >= 0) {
-      return;
-    }
-    const visualIndex = this.visualIndexForPageIndex(this.currentIndex);
-    const targetVisualIndex = visualIndex + (direction < 0 ? 1 : -1);
-    if (targetVisualIndex < 0 || targetVisualIndex >= this.readerPageIndexesSource.totalCount()) {
-      return;
-    }
-    // Let the Swiper complete its transition before onChange updates the bound index.
-    if (direction < 0) {
-      this.swiperController.showNext();
-    } else {
-      this.swiperController.showPrevious();
-    }
+      this.swiperAnimating || this.swiperSourceSyncTarget >= 0) return -1;
+    const visual = this.visualIndexForPageIndex(this.currentIndex) - direction;
+    if (visual < 0 || visual >= this.readerPageIndexesSource.totalCount()) return -1;
+    return this.readerPageIndexesSource.getData(visual).index;
   }
+
 }

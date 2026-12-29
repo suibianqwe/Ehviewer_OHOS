@@ -48,7 +48,9 @@ export struct ReaderSpreadViewport {
   onZoomChange: (percent: number) => void = () => {};
   onZoomCommit: (percent: number) => void = () => {};
   onImageSizeChange: (offset: number, width: number, height: number) => void = () => {};
-  onPageSwipe: (direction: number) => void = () => {};
+  onPageModel: (model: ReaderPreviewModel, mounted: boolean) => void = () => {};
+  onPageDrag: (model: ReaderPreviewModel) => void = () => {};
+  onPageRelease: (model: ReaderPreviewModel, event: GestureEvent | undefined, render: (x: number, y: number) => void) => void = () => {};
   onPresentationChange: (ready: boolean, animating: boolean) => void = () => {};
   @State motion: ReaderSpreadMotion = new ReaderSpreadMotion();
   @State preparedSecond: boolean = false;
@@ -208,7 +210,11 @@ export struct ReaderSpreadViewport {
       onZoomChange: (percent: number) => { if (this.firstInteractive()) this.onZoomChange(percent); },
       onZoomCommit: (percent: number) => { if (this.firstInteractive()) this.onZoomCommit(percent); },
       onImageSizeChange: (width: number, height: number) => { this.onImageSizeChange(offset, width, height); },
-      onPageSwipe: (direction: number) => { this.onPageSwipe(direction); }
+      onPageModel: (model: ReaderPreviewModel, mounted: boolean) => {
+        if (offset === 0) this.onPageModel(model, mounted);
+      },
+      onPageDrag: this.onPageDrag,
+      onPageRelease: this.onPageRelease
     })
       .width('100%')
       .height('100%')
@@ -232,11 +238,11 @@ export struct ReaderSpreadViewport {
       .width('100%').height('100%')
       .scale({ x: this.pairedReady && this.isActive ? this.model.currentScale : 1,
         y: this.pairedReady && this.isActive ? this.model.currentScale : 1 })
-      .translate({ x: this.pairedReady && this.isActive ? this.model.currentOffsetX : 0,
+      .translate({ x: this.pairedReady && this.isActive ? this.model.boundedX() : 0,
         y: this.pairedReady && this.isActive ? this.model.currentOffsetY : 0 })
     }
     .width('100%').height('100%')
-    .backgroundColor(this.readerBackgroundColorValue)
+    .backgroundColor(Color.Transparent)
     .clip(true)
   }
 }

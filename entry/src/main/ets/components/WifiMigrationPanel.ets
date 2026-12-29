@@ -1,3 +1,4 @@
+import { pageMarks } from '../services/PageMarkStore';
 import { ehBookmarkStore } from '../services/EhBookmarkStore';
 import { ehDownloadStore } from '../services/EhDownloadStore';
 import { ehLocalFavoritesStore } from '../services/EhLocalFavoritesStore';
@@ -72,6 +73,7 @@ export struct WifiMigrationPanel {
     });
     Promise.all([
       waitForCountStore(ehBookmarkStore.ensureLoaded(context)),
+      waitForCountStore(pageMarks.ready(context)),
       waitForCountStore(ehLocalFavoritesStore.ensureLoaded(context)),
       waitForCountStore(ehCommentBlacklistStore.ensureLoaded(context)),
       waitForCountStore(ehHistoryStore.ensureLoaded(context)),
@@ -114,8 +116,8 @@ export struct WifiMigrationPanel {
 
   private refreshCounts(): void {
     this.progressCount = ehHistoryStore.getReadingProgressCount();
-    this.bookmarkCount = ehBookmarkStore.getItems().length;
-    this.favoriteCount = ehLocalFavoritesStore.count();
+    this.bookmarkCount = ehBookmarkStore.getItems().length + pageMarks.count(false);
+    this.favoriteCount = ehLocalFavoritesStore.count() + pageMarks.count(true);
     this.downloadCount = ehDownloadStore.getItems().length;
     this.blacklistCount = ehCommentBlacklistStore.count();
     this.settingsCount = ehSettingsStore.getTransferEntries().length +
@@ -505,14 +507,14 @@ export struct WifiMigrationPanel {
                 this.settingsCount,
                 $r('sys.symbol.gearshape'))
               this.dataCard(WifiMigrationDataKind.Bookmarks, 'Search bookmarks',
-                'Saved quick searches and their search options', this.bookmarkCount, $r('sys.symbol.bookmark'))
+                'Saved searches, page bookmarks and notes', this.bookmarkCount, $r('sys.symbol.bookmark'))
               this.dataCard(WifiMigrationDataKind.Favorites, 'Local favorites',
-                'Locally saved gallery information', this.favoriteCount, $r('sys.symbol.heart'))
+                'Local galleries, page favorites and notes', this.favoriteCount, $r('sys.symbol.heart'))
               this.dataCard(WifiMigrationDataKind.Blacklist, 'Comment blacklist',
                 'Blocked comment user names and saved reasons', this.blacklistCount,
                 $r('sys.symbol.xmark_circle'))
               this.dataCard(WifiMigrationDataKind.Downloads, 'Downloads and images',
-                'Transfer download records and all downloaded image files', this.downloadCount,
+                'Download records, manual order, covers and downloaded images', this.downloadCount,
                 $r('sys.symbol.arrow_down_circle'))
             }
             .width('100%')

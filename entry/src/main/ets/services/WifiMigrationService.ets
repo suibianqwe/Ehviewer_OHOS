@@ -1,3 +1,5 @@
+import { PageMark, pageMarks, copyPageMark } from './PageMarkStore';
+import { DownloadManualOrderBackup } from './DownloadManualOrder';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -6,7 +8,7 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { socket } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { SearchBookmarkBackupInfo, ehBookmarkStore } from './EhBookmarkStore';
-import { ehDownloadFileStore } from './EhDownloadFileStore';
+import { ehDownloadFileStore, GALLERY_THUMBNAIL_FILENAME } from './EhDownloadFileStore';
 import { DownloadInfo, DownloadLabel, DownloadState, ehDownloadStore } from './EhDownloadStore';
 import { LocalFavoriteBackupInfo, ehLocalFavoritesStore } from './EhLocalFavoritesStore';
 import { CommentBlacklistBackupEntry, ehCommentBlacklistStore } from './EhCommentBlacklistStore';
@@ -97,6 +99,8 @@ interface WifiTransferMetadata {
   blacklist?: CommentBlacklistBackupEntry[];
   downloadLabels?: DownloadLabel[];
   downloads?: DownloadInfo[];
+  downloadOrder?: DownloadManualOrderBackup;
+  pageMarks?: PageMark[];
 }
 
 interface WifiTransferPacketHeader {
@@ -110,6 +114,7 @@ interface WifiTransferPacketHeader {
   totalFiles: number;
   kind?: WifiMigrationDataKind;
   includesProgress?: boolean;
+  acceptsCovers?: boolean;
   fileGid?: number;
   fileName?: string;
   fileOffset?: number;
@@ -364,6 +369,7 @@ export class WifiMigrationSession {
   private async prepareStores(): Promise<void> {
     await Promise.all([
       ehBookmarkStore.ensureLoaded(this.context),
+      pageMarks.ready(this.context),
       ehLocalFavoritesStore.ensureLoaded(this.context),
       ehCommentBlacklistStore.ensureLoaded(this.context),
       ehHistoryStore.ensureLoaded(this.context),
@@ -703,6 +709,12 @@ export class WifiMigrationSession {
       this.awaitingAck = false;
       this.clearAckTimer();
       const sent = this.outgoingPackets[this.outgoingIndex];
+      if (sent.header.type === PACKET_METADATA && header.acceptsCovers !== true) {
+        this.outgoingPackets = withoutCoverPackets(this.outgoingPackets);
+        this.totalPages = this.outgoingPackets.length;
+        this.totalBytes = sent.header.totalBytes;
+        this.totalFiles = sent.header.totalFiles;
+      }
       if (sent.header.type === PACKET_COMPLETE && sent.header.includesProgress === true &&
         payload.length > 0) {
         const merged = await this.importReadingProgressMetadata(payload);
@@ -788,6 +800,17 @@ export class WifiMigrationSession {
         count++;
       }
     }
+    const bookmarks = containsDataKind(kinds, WifiMigrationDataKind.Bookmarks);
+    const favorites = containsDataKind(kinds, WifiMigrationDataKind.Favorites);
+    if ((bookmarks || favorites) && Array.isArray(metadata.pageMarks)) {
+      const selected: PageMark[] = [];
+      for (const mark of metadata.pageMarks) {
+        if (mark && (bookmarks && mark.bookmark || favorites && mark.favorite)) {
+          selected.push(copyPageMark(mark, bookmarks, favorites));
+        }
+      }
+      count += await pageMarks.merge(this.context, selected);
+    }
     if (containsDataKind(kinds, WifiMigrationDataKind.Bookmarks)) {
       const items = metadata.bookmarks === undefined ? [] : metadata.bookmarks;
       count += ehBookmarkStore.importBackupItems(items);
@@ -828,6 +851,7 @@ export class WifiMigrationSession {
         this.incomingDirectories.set(item.gid, directory);
       }
       metadata.downloads = normalizedDownloads;
+      if (metadata.downloadOrder) ehDownloadStore.mergeManualOrderBackup(metadata.downloadOrder);
       await ehDownloadStore.save(this.context);
     }
     return count;
@@ -918,6 +942,7 @@ export class WifiMigrationSession {
       protocol: TRANSFER_PROTOCOL,
       version: TRANSFER_VERSION,
       type: PACKET_ACK,
+      acceptsCovers: true,
       sequence: sequence,
       payloadLength: payload.length,
       totalPackets: this.totalPages,
@@ -1118,7 +1143,13 @@ function createTransferPlan(context: common.UIAbilityContext, selectedKinds: Wif
     progressCount = metadata.readingProgress.length;
     itemCount += progressCount;
   }
-  if (containsDataKind(kinds, WifiMigrationDataKind.Bookmarks)) {
+  const bookmarks = containsDataKind(kinds, WifiMigrationDataKind.Bookmarks);
+  const favorites = containsDataKind(kinds, WifiMigrationDataKind.Favorites);
+  if (bookmarks || favorites) {
+    metadata.pageMarks = pageMarks.exportItems(bookmarks, favorites);
+    itemCount += metadata.pageMarks.length;
+  }
+  if (bookmarks) {
     metadata.bookmarks = ehBookmarkStore.getBackupItems();
     itemCount += metadata.bookmarks.length;
   }
@@ -1132,11 +1163,15 @@ function createTransferPlan(context: common.UIAbilityContext, selectedKinds: Wif
   }
   if (containsDataKind(kinds, WifiMigrationDataKind.Downloads)) {
     metadata.downloadLabels = ehDownloadStore.getLabels();
-    metadata.downloads = ehDownloadStore.getItems();
+    metadata.downloadOrder = ehDownloadStore.getManualOrderBackup();
+    metadata.downloads = ehDownloadStore.getSyncItems();
     itemCount += metadata.downloadLabels.length + metadata.downloads.length;
     for (let i = 0; i < metadata.downloads.length; i++) {
-      const gallery = metadata.downloads[i];
+      const gallery = ehDownloadStore.getItem(metadata.downloads[i].gid);
+      if (gallery === null) continue;
       const images = ehDownloadFileStore.listPageImages(context, gallery);
+      const directory = ehDownloadFileStore.downloadedGalleryDirectory(context, gallery);
+      if (directory.length > 0) images.push(directory + '/' + GALLERY_THUMBNAIL_FILENAME);
       for (let j = 0; j < images.length; j++) {
         const size = fileSize(images[j]);
         if (size > 0) {
@@ -1188,6 +1223,26 @@ function createTransferPlan(context: common.UIAbilityContext, selectedKinds: Wif
     fileCount: files.length,
     totalBytes: totalBytes
   };
+}
+
+// Older receivers reject hidden files. Negotiate using the metadata acknowledgement.
+function withoutCoverPackets(packets: OutgoingTransferPacket[]): OutgoingTransferPacket[] {
+  const kept: OutgoingTransferPacket[] = [];
+  let bytes = 0;
+  let files = 0;
+  for (const packet of packets) {
+    if (packet.header.fileName === GALLERY_THUMBNAIL_FILENAME) continue;
+    packet.header.sequence = kept.length;
+    kept.push(packet);
+    bytes += packet.header.payloadLength;
+    if (packet.header.type === PACKET_FILE && isLastFileChunk(packet.header)) files++;
+  }
+  for (const packet of kept) {
+    packet.header.totalPackets = kept.length;
+    packet.header.totalBytes = bytes;
+    packet.header.totalFiles = files;
+  }
+  return kept;
 }
 
 function createReadingProgressMetadataBytes(encoder: util.TextEncoder): Uint8Array {

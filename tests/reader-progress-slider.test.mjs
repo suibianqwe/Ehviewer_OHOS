@@ -18,7 +18,7 @@ function reader(vertical = false, paired = false) {
   const events = [];
   const state = {
     events, totalPages: 100, currentIndex: 0, sliderLiveIndex: 0, sliderDragging: false,
-    autoTransferPlaying: false, continuousZoom: { scale: 1.75 },
+    autoTransferPlaying: false, pageSlide: { clear() {} }, continuousZoom: { scale: 1.75 },
     clampReaderPageIndex: value => Math.max(0, Math.min(99, Math.round(value))),
     pageGroupAnchorForPageIndex: index => paired ? index - index % 2 : index,
     resetPairedViewport() {}, resetActiveImageSize() {}, isFixedScaleMode: () => false,
@@ -71,108 +71,93 @@ test('continuous reading follows moving directly and ordinary page changes retai
   assert.deepEqual(state.events.slice(-2), [['scroll', 31, true], ['load', 31]]);
 });
 
-test('progress slider direction and drag bubble align with right-to-left reading mode', () => {
-  const support = readFileSync(new URL('../entry/src/main/ets/components/ReaderSceneSupport.ets', import.meta.url), 'utf8')
-    .replaceAll('\r\n', '\n');
-  const overlays = readFileSync(new URL('../entry/src/main/ets/components/reader/overlays/ReaderOverlays.ets', import.meta.url), 'utf8')
-    .replaceAll('\r\n', '\n');
-  const fnStart = support.indexOf('export function readerSliderBubbleX(');
-  const fnEnd = support.indexOf('\n}', fnStart);
-  assert.ok(fnStart >= 0 && fnEnd > fnStart);
-  const bubbleFn = Function(support.slice(fnStart, fnEnd + 2)
-    .replace('export ', '')
-    .replace(/: (?:number|boolean)\b/g, '') + '\nreturn readerSliderBubbleX;')();
+const overlay = readFileSync(new URL('../entry/src/main/ets/components/reader/overlays/ReaderOverlays.ets', import.meta.url), 'utf8')
+  .replaceAll('\r\n', '\n');
+const track = overlay.slice(overlay.indexOf('struct ReaderSliderTrack'), overlay.indexOf('struct ReaderSliderBar'));
+function trackModel(timers) {
+  const methods = ['fraction', 'thumbOffset', 'clearTipTimer', 'handleChange', 'aboutToDisappear'].map(name => {
+    const start = track.search(new RegExp('^  (?:private )?' + name + '\\(', 'm'));
+    assert.ok(start >= 0);
+    return track.slice(start, track.indexOf('\n  }', start) + 4)
+      .replace('private ', '').replace(/: (number|void|SliderChangeMode)\b/g, '');
+  });
+  const model = Function('SliderChangeMode', 'setTimeout', 'clearTimeout', 'return {' + methods.join(',') + '}')(
+    SliderChangeMode, fn => { timers.set(1, fn); return 1; }, id => timers.delete(id));
+  return Object.assign(model, { travel: 200, totalPages: 101, tipTimer: -1, tipVisible: false,
+    onSliderChange(value) { this.sliderLiveIndex = value; } });
+}
 
-  assert.equal(bubbleFn(216, 0, 100, false), 8);
-  assert.equal(bubbleFn(216, 99, 100, false), 208);
-  assert.equal(bubbleFn(216, 0, 100, true), 208);
-  assert.equal(bubbleFn(216, 99, 100, true), 8);
-  assert.equal(bubbleFn(216, 0, 1, true), 208);
-  assert.match(overlays, /reverse:\s*this\.reversed/);
+test('visible native slider handles touch and the animated page label follows both reading directions', () => {
+  const model = trackModel(new Map());
+  for (const reversed of [false, true]) {
+    model.reversed = reversed;
+    for (const index of [0, 1, 50, 99, 100]) {
+      model.sliderLiveIndex = index;
+      assert.equal(109 + model.thumbOffset(), reversed ? 209 - index * 2 : 9 + index * 2);
+    }
+  }
+  assert.equal(track.match(/\bSlider\(/g)?.length, 1);
+  const slider = track.slice(track.indexOf('Slider({'), track.indexOf('Text(('));
+  assert.match(slider, /style: SliderStyle.OutSet/);
+  assert.match(slider, /\.systemMaterial\(uiSegmentMaterial\(\)\)/);
+  assert.match(slider, /\.onChange\(/);
+  assert.doesNotMatch(slider, /\.opacity\(|\.hitTestBehavior\(|\.blockStyle\(|\.blockSize\(/);
+  assert.match(track, /Text\(\(this.sliderLiveIndex \+ 1\)[\s\S]*\.translate\(\{ x: this.thumbOffset\(\) \}\)\s*\.animation[\s\S]*\.hitTestBehavior\(HitTestMode.None\)/);
+  assert.doesNotMatch(track, /\.showTips\(|\.clip\(true\)/);
+  assert.match(track, /reverse:\s*this\.reversed/);
   assert.match(source, /reversed:\s*this\.swiperReversed/);
 });
 
-test('volume key repeater intercepts repeats and matches Android continuous paging cadence', () => {
+test('page tip survives final animation and a new drag cancels its pending dismissal', () => {
+  const timers = new Map(), model = trackModel(timers);
+  model.handleChange(20, SliderChangeMode.Click);
+  assert.equal(model.tipVisible, true);
+  assert.equal(timers.size, 1);
+  model.handleChange(35, SliderChangeMode.Moving);
+  assert.equal(timers.size, 0);
+  model.handleChange(40, SliderChangeMode.End);
+  assert.equal(model.tipVisible, true);
+  timers.get(1)();
+  assert.equal(model.tipVisible, false);
+  model.handleChange(10, SliderChangeMode.Click);
+  model.aboutToDisappear();
+  assert.equal(timers.size, 0);
+});
+
+test('volume paging only responds to native downs, including double taps and missing releases', () => {
   const support = readFileSync(new URL('../entry/src/main/ets/components/ReaderSceneSupport.ets', import.meta.url), 'utf8')
     .replaceAll('\r\n', '\n');
-  const start = support.indexOf('export const READER_VOLUME_REPEAT_DELAY');
+  const start = support.indexOf('export class ReaderVolumeKeyHandler');
   const end = support.indexOf('\nexport function mediaAssetTitle', start);
   assert.ok(start >= 0 && end > start);
   const code = support.slice(start, end)
     .replace(/\bexport |\bprivate /g, '')
     .replace(/:\s*\([^)]*\)\s*=>\s*void/g, '')
-    .replace(/ as number/g, '')
     .replace(/: (?:number|boolean|void)\b/g, '');
-  const timeouts = [];
-  const intervals = [];
-  let nextTimerId = 1;
-  const { ReaderVolumeKeyRepeater, READER_VOLUME_REPEAT_DELAY, READER_VOLUME_REPEAT_INTERVAL } = Function(
-    'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
-    code + '\nreturn { ReaderVolumeKeyRepeater, READER_VOLUME_REPEAT_DELAY, READER_VOLUME_REPEAT_INTERVAL };'
-  )(
-    (fn, ms) => { const id = nextTimerId++; timeouts.push({ id, fn, ms, cleared: false }); return id; },
-    id => { const item = timeouts.find(t => t.id === id); if (item) item.cleared = true; },
-    (fn, ms) => { const id = nextTimerId++; intervals.push({ id, fn, ms, cleared: false }); return id; },
-    id => { const item = intervals.find(t => t.id === id); if (item) item.cleared = true; }
-  );
-
-  assert.equal(READER_VOLUME_REPEAT_DELAY, 400);
-  assert.equal(READER_VOLUME_REPEAT_INTERVAL, 50);
-  assert.match(source, /isRepeat:\s*true/);
-
-  const repeater = new ReaderVolumeKeyRepeater();
+  const noTimer = () => assert.fail('volume keys must not schedule synthetic page turns');
+  const Handler = Function('setInterval', 'setTimeout', code + '\nreturn ReaderVolumeKeyHandler;')(noTimer, noTimer);
+  const handler = new Handler();
   const steps = [];
-  // Native OS repeat cancels fallback timer and turns pages without animation at >=50ms cadence.
-  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 1000);
-  assert.deepEqual(steps, [[17, true]]);
-  assert.equal(timeouts.length, 1);
-  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 1450);
-  assert.equal(timeouts[0].cleared, true);
-  assert.deepEqual(steps, [[17, true], [17, false]]);
-  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 1480);
-  assert.equal(steps.length, 2, 'jitter below 50ms is debounced');
-  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 1500);
-  assert.deepEqual(steps, [[17, true], [17, false], [17, false]]);
-  repeater.handleEvent(17, 2, true, (k, smooth) => steps.push([k, smooth]), 1520);
-
-  // Fallback timer drives continuous paging when OS does not emit native repeat events, and stops on key release.
-  steps.length = 0;
-  repeater.handleEvent(16, 1, true, (k, smooth) => steps.push([k, smooth]), 2000);
-  assert.deepEqual(steps, [[16, true]]);
-  timeouts[timeouts.length - 1].fn();
-  intervals[intervals.length - 1].fn();
-  assert.deepEqual(steps, [[16, true], [16, false], [16, false]]);
-  repeater.handleEvent(16, 2, true, (k, smooth) => steps.push([k, smooth]), 2500);
-  assert.equal(intervals[intervals.length - 1].cleared, true);
-
-  const intervalCount = intervals.length;
-  repeater.handleEvent(16, 1, true, (_, smooth) => {
-    if (!smooth) repeater.stop();
-  }, 2700);
-  timeouts.at(-1).fn();
-  assert.equal(intervals.length, intervalCount, 'stopping during a step must not restart repeat');
-
-  // CANCEL stops active timers, interleaved key press switches cleanly, and API 20 works without release.
-  steps.length = 0;
-  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 3000);
-  const cancelTimer = timeouts[timeouts.length - 1];
-  repeater.handleEvent(17, 0, true, (k, smooth) => steps.push([k, smooth]), 3100);
-  assert.equal(cancelTimer.cleared, true);
-
-  repeater.handleEvent(17, 1, true, (k, smooth) => steps.push([k, smooth]), 4000);
-  const firstTimer = timeouts[timeouts.length - 1];
-  repeater.handleEvent(16, 1, true, (k, smooth) => steps.push([k, smooth]), 4100);
-  assert.equal(firstTimer.cleared, true);
-  assert.deepEqual(steps.slice(-2), [[17, true], [16, true]]);
-  repeater.stop();
-
-  steps.length = 0;
-  repeater.handleEvent(17, 1, false, (k, smooth) => steps.push([k, smooth]), 5000);
-  repeater.handleEvent(17, 1, false, (k, smooth) => steps.push([k, smooth]), 5500);
-  repeater.handleEvent(17, 1, false, (k, smooth) => steps.push([k, smooth]), 5550);
-  repeater.handleEvent(17, 1, false, (k, smooth) => steps.push([k, smooth]), 6500);
-  assert.deepEqual(steps, [[17, true], [17, false], [17, false], [17, true]]);
-
+  const send = (code, action, at, release = true) =>
+    handler.handleEvent(code, action, release, (k, smooth) => steps.push([k, smooth]), at);
+  send(17, 1, 1000);
+  send(17, 2, 1100);
+  send(17, 1, 1200); // missing second release
+  assert.deepEqual(steps, [[17, true], [17, true]]);
+  send(17, 1, 1700);
+  send(17, 1, 1749);
+  send(17, 0, 1750);
+  send(17, 1, 1900);
+  send(16, 1, 2000);
+  send(17, 2, 2010);
+  send(16, 1, 2050);
+  assert.deepEqual(steps.slice(2), [[17, false], [17, false], [17, true], [16, true], [16, false]]);
+  handler.reset();
+  send(16, 1, 2100, false);
+  send(16, 1, 2150, false);
+  send(16, 1, 3200, false);
+  assert.deepEqual(steps.slice(-3), [[16, true], [16, false], [16, true]]);
+  assert.match(source, /isRepeat:\s*true/);
   assert.match(source, /!this\.readerControlOverlayVisible\(\)/);
   assert.match(source, /this\.readerWindowFocused/);
   assert.match(source, /win\.on\('windowEvent'/);

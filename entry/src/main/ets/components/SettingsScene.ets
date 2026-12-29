@@ -1,3 +1,5 @@
+import { pageMarks } from '../services/PageMarkStore';
+import { writeDiagnosticFile } from '../services/DiagnosticLogFile';
 import { common } from '@kit.AbilityKit';
 import { fileUri, picker } from '@kit.CoreFileKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
@@ -612,6 +614,9 @@ export struct SettingsScene {
     const normalizedValue = this.normalizedSettingValue(key, value);
     const previousValue = ehSettingsStore.getValue(key, '');
     ehSettingsStore.setValue(key, normalizedValue);
+    if (key === 'sync_page_marks' && normalizedValue !== previousValue) {
+      remoteStorageSyncService.refreshConfiguration();
+    }
     if (key === LOCAL_PAGE_FILTER_SETTING_KEY && normalizedValue !== previousValue) {
       this.notifyFilterRulesChanged();
     }
@@ -1394,7 +1399,8 @@ export struct SettingsScene {
       ehSettingsStore.ensureLoaded(context),
       ehHistoryStore.ensureLoaded(context),
       ehSearchHistoryStore.load(context),
-      ehDownloadStore.load(context),
+      ehDownloadStore.ensureLoaded(context),
+      pageMarks.ready(context),
       ehFilterStore.ensureLoaded(context),
       ehLocalFavoritesStore.ensureLoaded(context),
       ehBookmarkStore.ensureLoaded(context),
@@ -1403,7 +1409,7 @@ export struct SettingsScene {
       remoteStorageProfileStore.ensureLoaded(context)
     ]).then(() => {
       const bundle: EhBackupBundle = {
-        version: 2,
+        version: 3,
         exportedAt: now.toISOString(),
         cookies: ehCookieStore.getTransferCookieHeader(),
         settings: ehSettingsStore.getTransferEntries(),
@@ -1411,7 +1417,9 @@ export struct SettingsScene {
         readingProgress: ehHistoryStore.getReadingProgressBackupItems(),
         searchHistory: ehSearchHistoryStore.getKeywords(),
         browsePositions: ehBrowsePositionStore.getBackupInfo(),
-        downloadItems: ehDownloadStore.getItems(),
+        pageMarks: pageMarks.exportItems(),
+        downloadOrder: ehDownloadStore.getManualOrderBackup(),
+        downloadItems: ehDownloadStore.getSyncItems(),
         downloadLabels: ehDownloadStore.getLabels(),
         filterRules: ehFilterStore.getRules(),
         localFavorites: ehLocalFavoritesStore.getBackupItems(),
@@ -1419,21 +1427,19 @@ export struct SettingsScene {
         commentBlacklist: ehCommentBlacklistStore.getBackupItems(),
         remoteStorage: remoteStorageProfileStore.getProfiles()
       };
-      const json = JSON.stringify(bundle, null, 2);
+      const json = JSON.stringify(bundle);
 
       const saveOptions = new picker.DocumentSaveOptions();
       saveOptions.newFileNames = [fileName];
       const documentPicker = new picker.DocumentViewPicker(context);
-      documentPicker.save(saveOptions).then((uris: string[]) => {
+      documentPicker.save(saveOptions).then(async (uris: string[]) => {
         if (uris.length === 0) {
           this.showFloatingStatus('Export cancelled');
           return;
         }
         const uri = uris[0];
         try {
-          const file = fs.openSync(uri, fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
-          fs.writeSync(file.fd, json);
-          fs.closeSync(file.fd);
+          await writeDiagnosticFile(uri, json);
           this.showFloatingStatus('Export saved: ' + uri);
         } catch (error) {
           this.showFloatingStatus('Export write failed: ' + String(error));
@@ -1572,19 +1578,28 @@ export struct SettingsScene {
 
     const selectOptions = new picker.DocumentSelectOptions();
     const documentPicker = new picker.DocumentViewPicker(context);
-    documentPicker.select(selectOptions).then((uris: string[]) => {
+    documentPicker.select(selectOptions).then(async (uris: string[]) => {
       if (uris.length === 0) {
         this.showFloatingStatus('Import cancelled');
         return;
       }
       const uri = uris[0];
       try {
-        const file = fs.openSync(uri, fs.OpenMode.READ_ONLY);
-        const stat = fs.statSync(file.fd);
-        const buf = new ArrayBuffer(stat.size);
-        fs.readSync(file.fd, buf);
-        fs.closeSync(file.fd);
-        const bytes = new Uint8Array(buf);
+        const file = await fs.open(uri, fs.OpenMode.READ_ONLY);
+        let bytes: Uint8Array;
+        try {
+          const size = (await fs.stat(file.fd)).size;
+          bytes = new Uint8Array(size);
+          const chunk = new ArrayBuffer(Math.min(size, 256 * 1024));
+          for (let offset = 0; offset < size;) {
+            const count = await fs.read(file.fd, chunk, { length: Math.min(chunk.byteLength, size - offset) });
+            if (count <= 0) throw new Error('Incomplete backup file');
+            bytes.set(new Uint8Array(chunk, 0, count), offset);
+            offset += count;
+          }
+        } finally {
+          await fs.close(file);
+        }
         if (isAndroidDatabaseBackup(bytes)) {
           this.showFloatingStatus('Importing Android data...');
           this.showBlockingBusy('Importing Android data...');
@@ -1611,7 +1626,12 @@ export struct SettingsScene {
           return;
         }
 
+        await Promise.all([ehDownloadStore.ensureLoaded(context), ehFilterStore.ensureLoaded(context),
+          ehSettingsStore.ensureLoaded(context)]);
         const saves: Promise<void>[] = [];
+        if (Array.isArray(bundle.pageMarks)) {
+          saves.push(pageMarks.merge(context, bundle.pageMarks).then(() => {}));
+        }
 
         if (typeof bundle.cookies === 'string') {
           const importedCookies = bundle.cookies;
@@ -1666,13 +1686,10 @@ export struct SettingsScene {
         }
 
         if (Array.isArray(bundle.downloadItems)) {
-          for (let i = 0; i < bundle.downloadItems.length; i++) {
-            const dl = bundle.downloadItems[i] as DownloadInfo;
-            if (typeof dl.gid === 'number' && dl.gid > 0 && typeof dl.token === 'string') {
-              ehDownloadStore.importDownload(dl);
-              downloadsChanged = true;
-            }
-          }
+          if (ehDownloadStore.importBackupDownloads(bundle.downloadItems) > 0) downloadsChanged = true;
+        }
+        if (bundle.downloadOrder && ehDownloadStore.mergeManualOrderBackup(bundle.downloadOrder)) {
+          downloadsChanged = true;
         }
         if (downloadsChanged) {
           saves.push(ehDownloadStore.save(context));

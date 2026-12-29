@@ -1,3 +1,5 @@
+import { PageMark } from '../services/PageMarkStore';
+import { DownloadManualOrderBackup } from '../services/DownloadManualOrder';
 import { common } from '@kit.AbilityKit';
 import { GalleryVersion } from '../model/GalleryModels';
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
@@ -107,6 +109,8 @@ export interface EhBackupBundle {
   readingProgress?: ReadingProgressBackupInfo[];
   searchHistory?: string[];
   browsePositions?: BrowsePositionsBackupInfo;
+  pageMarks?: PageMark[];
+  downloadOrder?: DownloadManualOrderBackup;
   downloadItems: DownloadInfo[];
   downloadLabels: DownloadLabel[];
   filterRules: FilterRule[];
@@ -1385,6 +1389,8 @@ export function settingsRowsForPanel(panel: SettingsPanel, themeName: string, en
         entries, downloadLocationOptions),
       staticSettingsRow('remote_storage', 'Remote storage',
         'WebDAV profiles for backup, sync and download mirror', '', 'navigation'),
+      optionSettingsRow('sync_page_marks', 'Sync page marks via WebDAV',
+        'Include page bookmarks, favorites and notes in data sync', entries, ON_OFF_OPTIONS),
       optionSettingsRow('remote_sync_wifi_only', 'Sync on Wi-Fi only', 'Pause remote sync on cellular networks', entries, ON_OFF_OPTIONS),
       optionSettingsRow('download_thread', 'Multi-thread download', 'Number of images downloaded at the same time',
         entries, ['1', '2', '3', '4', '5', '8', '10']),
@@ -1562,7 +1568,7 @@ export function settingsRowsForPanel(panel: SettingsPanel, themeName: string, en
     rows.push(optionSettingsRow('domain_fronting', 'Domain fronting', 'Bypass SNI blocking using built-in host fronting', entries, ON_OFF_OPTIONS));
     rows.push(optionSettingsRow('auto_direct_connection', 'Direct connection check', 'Use direct connection when the selected site responds within 5s', entries, ON_OFF_OPTIONS));
     rows.push(staticSettingsRow('export_data', 'Export data',
-      'Save settings, login cookies, gallery and search history, reading progress, favorites, downloads, browsing positions, filters and comment blacklist without igneous to a JSON file',
+      'Save settings, login cookies, gallery and search history, reading progress, favorites, page marks, notes, download records, manual order, browsing positions, filters, remote storage profiles and comment blacklist without igneous to a JSON file',
       'Export', 'action'));
     rows.push(staticSettingsRow('import_data', 'Import data', 'Restore settings and local data from a supported backup file', 'Import', 'action'));
     rows.push(staticSettingsRow('wifi_transfer', 'Wi-Fi Direct transfer',

@@ -2,7 +2,7 @@
 
 English · [简体中文](USER_GUIDE.md)
 
-This guide applies to EhViewer HarmonyOS `0.7.8`. Button positions may vary with the device, system version, window size, and permissions, but the entry points and behavior are the same. Portrait screenshots show the phone layout; landscape screenshots use the unfolded foldable to demonstrate the tablet layout. Every reader screenshot in this guide was reached through `Subscriptions → Gallery details → Read`.
+This guide applies to EhViewer HarmonyOS `0.7.9`. Button positions may vary with the device, system version, window size, and permissions, but the entry points and behavior are the same. Portrait screenshots show the phone layout; landscape screenshots use the unfolded foldable to demonstrate the tablet layout. Every reader screenshot in this guide was reached through `Subscriptions → Gallery details → Read`.
 
 > Tip: the app follows the system proxy and language by default. On a working network, advanced options such as custom hosts, SNI fronting, and DoH are normally unnecessary.
 
@@ -239,7 +239,9 @@ Page turns and snap-back animations request a refresh rate supported by the disp
 
 The embedded reader overlays the current page while the list stays mounted; the independent reader uses a separate full-screen window. Tap the center to show or hide controls. Use the side regions to turn pages, double-tap for quick zoom, pinch for continuous zoom, and long-press the image for image actions. Exiting restores the list position and split-view state.
 
-In paged reading, drag the image in any direction. Drag it far enough past a horizontal edge or release with a quick horizontal flick to animate a page turn. Short drags snap back, and zoomed images keep their valid pan position. The displayed image follows the reading progress slider as you drag it.
+In paged reading, vertical panning is available when the image exceeds the viewport height. A flick stops at the boundary unless the adjacent page is already visible at release. A fast horizontal swipe or enough exposed area turns the page. Margins count on narrow pages. Swipe left to enter at the left edge and right to enter at the right edge. The slider follows the reading direction and jumps as you drag.
+
+In continuous reading, pinch across adjacent images to zoom the entire strip. All images share the same zoom and horizontal offset.
 
 Visible pages take loading priority, and requests outside the preload range stop after rapid navigation. Offscreen animations pause and restart when revisited. If a second page becomes ready late in adaptive spread mode, the first image stays visible while the new page slides in from the reading direction and settles into place. With system animations disabled, the layout changes immediately.
 
@@ -325,7 +327,9 @@ Use Download in gallery details or a card's long-press menu.
 - Multi-thread downloads: a single shared worker count for reader and download tasks. Workers are calculated across all galleries; when the active gallery has fewer remaining images than available workers, the next queued gallery can start.
 - Preload images: number of later reader images fetched early.
 - Resolution/Original images: requested image size.
-- Timeout, file order, and large-list pagination.
+- Timeout, file order, and download pagination. Choose 25, 50 (default), 100, or 200 galleries per page. Pin the page bar or tap the page number to jump. Select one page or all filtered results. Drag sorting temporarily disables pagination.
+
+Keep hidden files when moving downloads. The gallery cover is stored in `.thumb` and offline details in `.ehviewer.json`. Older downloads may have incomplete details.
 
 When switching between app files and public Downloads, choose Migrate to copy existing files or Switch only to leave them in place. Migration verifies copies before cleaning up the old files and keeps the authorized root folder. If some old files cannot be cleaned up, the new location still takes effect with a warning; verify that the new copies are complete and readable before manually removing leftovers. A copy failure leaves the selected location and source files unchanged.
 
@@ -361,7 +365,7 @@ If an old download has no verifiable image identities and the old gallery is no 
 
 ## 10. Favorites, history, tags, and comment blocklist
 
-Open the Favorites drawer at the top right and choose Page favorites or Page bookmarks to browse marks across galleries. Tap the heart or bookmark on a row to remove that mark. Page marks, thumbnails, and notes stay on the device and do not sync over WebDAV.
+Open the Favorites drawer at the top right and choose Page favorites or Page bookmarks to browse marks across galleries. Tap the heart or bookmark on a row to remove that mark. Page marks and notes can be backed up, transferred, or synced. Their preview thumbnails stay on this device.
 
 - Favorites supports cloud and local collections. Long-press a favorite for quick actions.
 - Opening details writes history; reading progress and online manga translation results are stored there. Configure the maximum under `Settings → EH`.
@@ -416,7 +420,7 @@ Run Network diagnostics after changing these options to test E-Hentai, ExHentai,
 
 ### 13.1 File backup
 
-Under `Settings → Advanced`, Export data writes settings, history, download metadata, favorites, bookmarks, filters, and the comment blocklist to JSON. Import data accepts this backup and supported original Android databases. Export the current state before a large import.
+Under `Settings → Advanced`, Export data saves portable settings, login data, history, progress, searches, download records and manual order, favorites, bookmarks, page marks and notes, filters, the comment blocklist, and remote storage profiles to JSON. Protect this file as it may contain credentials and keys. Export images separately as ZIP files. Import data accepts existing backups and supported Android databases.
 
 ### 13.2 Wi-Fi Direct transfer
 
@@ -431,14 +435,16 @@ Multiple categories can be selected together:
 
 - Reading progress is merged in both directions by latest real page-turn time; ties keep the larger page number.
 - App settings and login cookies transfer portable preferences and login state. Device paths, file permissions, caches, and other device-specific state remain local.
-- Search bookmarks, local favorites, and the comment blocklist merge into the receiver.
-- Download records and images carry metadata and downloaded image files.
+- Search bookmarks include page bookmarks. Local favorites include page favorites. Notes are merged with the selected marks. The comment blocklist can also be transferred separately.
+- Downloads include manual order and image files. Stored covers transfer when both devices run 0.7.9 or later.
 
 OCR translation results are not included in progress sync. Local `igneous` is never exported, and imports or incoming transfers ignore any supplied value so the receiver keeps its own persistent value.
 
 ### 13.3 WebDAV multi-device sync
 
-Open `Settings → Downloads → Remote storage`, configure the same server and folder on both devices, and enable its data-sync purpose. Enable download mirroring separately if image files should also transfer; syncing the download list is not the same as copying images.
+Open `Settings → Downloads → Remote storage` and enable data sync for the same server and folder on both devices. Download order syncs with the list. Enable download mirroring separately for images and covers.
+
+To sync page bookmarks, page favorites, and notes, enable Sync page marks via WebDAV under `Settings → Downloads` on each device. This option defaults to off and stays device-specific. Turning it off leaves existing server copies intact.
 
 Tap a profile to edit its name, URL, port, credentials, folder, or purposes. Choose Save and wait for completion before leaving. Saved is shown only after persistence succeeds; failures preserve the draft and show an error for retry. Reopening the profile or restarting the app should show the last successfully saved values.
 

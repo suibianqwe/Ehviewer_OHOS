@@ -32,7 +32,6 @@ import {
 } from '../../../shared/EhShared';
 import {
   READER_BASE_SCALE,
-  READER_PAN_SETTLE_DURATION,
   ReaderImageCompleteEvent,
   ReaderPreviewModel,
   cachedReaderSourceImageSize,
@@ -80,12 +79,14 @@ export struct ReaderImageViewport {
   onImageSizeChange: (width: number, height: number) => void = (_width: number, _height: number) => {};
   onImageReady: (ready: boolean) => void = () => {};
   onImageFailed: () => void = () => {};
-  onPageSwipe: (direction: number) => void = (_direction: number) => {};
+  onPageModel: (model: ReaderPreviewModel, mounted: boolean) => void = () => {};
+  onPageDrag: (model: ReaderPreviewModel) => void = () => {};
+  onPageRelease: (model: ReaderPreviewModel, event: GestureEvent | undefined, render: (x: number, y: number) => void) => void = () => {};
 
+  private applyPanFrame = (x: number, y: number): void => {
+    this.imageModel.setPanFrame(x, y);
+  };
   @State imageModel: ReaderPreviewModel = new ReaderPreviewModel();
-  @State renderScale: number = READER_BASE_SCALE;
-  @State renderOffsetX: number = 0;
-  @State renderOffsetY: number = 0;
   @State completedImageUrl: string = '';
   @State failedImageUrl: string = '';
   @State sourceImageWidth: number = 0;
@@ -123,10 +124,12 @@ export struct ReaderImageViewport {
   aboutToAppear(): void {
     this.onImageSourceChange();
     this.onFitModeChange();
+    this.onPageModel(this.imageModel, true);
     this.reportState();
   }
 
   aboutToDisappear(): void {
+    this.onPageModel(this.imageModel, false);
     this.isPinching = false;
     this.releaseRuntimeState();
   }
@@ -291,8 +294,7 @@ export struct ReaderImageViewport {
     this.animationPlayback.reset();
     this.retainedAdjustmentSettingsKey = this.imageAdjustmentSettings.cacheKey();
     this.isPinching = false;
-    this.imageModel.reset();
-    this.syncRenderTransform();
+    this.imageModel.reset(true);
     this.releaseHdrPixelMap();
     this.releaseSuperResolutionPixelMap();
     this.releaseAdjustedPixelMap();
@@ -603,7 +605,6 @@ export struct ReaderImageViewport {
   private onInteractiveChange(): void {
     if (!this.interactive) {
       this.imageModel.reset();
-      this.syncRenderTransform();
     }
   }
 
@@ -794,8 +795,7 @@ export struct ReaderImageViewport {
     }
     this.displayImageWidth = Math.max(1, displayWidth);
     this.displayImageHeight = Math.max(1, displayHeight);
-    this.imageModel.setImageSize(this.displayImageWidth, this.displayImageHeight);
-    this.syncRenderTransform();
+    this.imageModel.setImageSize(this.displayImageWidth, this.displayImageHeight, this.startAlignmentFactorX());
   }
 
   private imageSourceWidthVp(sourceWidth: number): number {
@@ -857,14 +857,14 @@ export struct ReaderImageViewport {
     const viewportWidth = this.imageModel.componentWidth;
     const boxWidth = this.displayImageWidth;
     const layoutX = (viewportWidth - boxWidth) * this.startAlignmentFactorX();
-    return layoutX + boxWidth / 2 - this.renderScale * boxWidth / 2 + this.renderOffsetX;
+    return layoutX + boxWidth / 2 - this.imageModel.currentScale * boxWidth / 2 + this.imageModel.boundedX();
   }
 
   private badgeCornerY(): number {
     const viewportHeight = this.imageModel.componentHeight;
     const boxHeight = this.displayImageHeight;
     const layoutY = (viewportHeight - boxHeight) * this.startAlignmentFactorY();
-    return layoutY + boxHeight / 2 + this.renderScale * boxHeight / 2 + this.renderOffsetY;
+    return layoutY + boxHeight / 2 + this.imageModel.currentScale * boxHeight / 2 + this.imageModel.currentOffsetY;
   }
 
   private badgeAnchorX(): number {
@@ -907,14 +907,7 @@ export struct ReaderImageViewport {
     return this.imageModel.componentHeight / 2;
   }
 
-  private syncRenderTransform(): void {
-    this.renderScale = this.imageModel.currentScale;
-    this.renderOffsetX = this.imageModel.currentOffsetX;
-    this.renderOffsetY = this.imageModel.currentOffsetY;
-  }
-
   private reportState(): void {
-    this.syncRenderTransform();
     if (!this.interactive || !this.isActive) {
       return;
     }
@@ -932,13 +925,6 @@ export struct ReaderImageViewport {
       return;
     }
     this.onImageSizeChange(this.visibleSourceWidth(), this.visibleSourceHeight());
-  }
-
-  private settlePan(cancelled: boolean): void {
-    this.getUIContext().animateTo({ duration: READER_PAN_SETTLE_DURATION, curve: Curve.EaseOut }, () => {
-      this.imageModel.panEnd(cancelled);
-      this.syncRenderTransform();
-    });
   }
 
   build() {
@@ -978,8 +964,8 @@ export struct ReaderImageViewport {
           .width(this.imageDisplayWidth())
           .height(this.imageDisplayHeight())
           .clip(true)
-          .scale({ x: this.renderScale, y: this.renderScale, centerX: '50%', centerY: '50%' })
-          .translate({ x: this.renderOffsetX, y: this.renderOffsetY })
+          .scale({ x: this.imageModel.currentScale, y: this.imageModel.currentScale, centerX: '50%', centerY: '50%' })
+          .translate({ x: this.imageModel.boundedX(), y: this.imageModel.currentOffsetY })
           if (this.hdrPixelMap !== undefined) {
             Text(this.hdrFromSuperResolution ? 'SR+HDR' : 'HDR')
               .fontSize('9vp')
@@ -1078,23 +1064,19 @@ export struct ReaderImageViewport {
             })
             .onActionUpdate((event: GestureEvent) => {
               this.imageModel.panUpdate(event.offsetX, event.offsetY);
-              this.syncRenderTransform();
+              this.onPageDrag(this.imageModel);
             })
             .onActionEnd((event: GestureEvent) => {
-              const direction = this.imageModel.pageTurnDirection(event.offsetX, event.offsetY, event.velocityX);
-              this.imageModel.panUpdate(event.offsetX, event.offsetY);
-              this.settlePan(false);
-              if (direction !== 0 && this.isActive && this.interactive) {
-                this.onPageSwipe(direction);
-              }
+              this.onPageRelease(this.imageModel, event, this.applyPanFrame);
             })
             .onActionCancel(() => {
-              this.settlePan(true);
+              this.onPageRelease(this.imageModel, undefined, this.applyPanFrame);
             }),
           PinchGesture({ fingers: 2, distance: 1 })
             .onActionStart((event: GestureEvent) => {
               this.isPinching = true;
               this.imageModel.pinchStart(event.pinchCenterX, event.pinchCenterY);
+              this.onPageDrag(this.imageModel);
               this.reportState();
             })
             .onActionUpdate((event: GestureEvent) => {

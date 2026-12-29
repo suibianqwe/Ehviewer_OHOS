@@ -12,8 +12,8 @@ EhViewer HarmonyOS is a HarmonyOS port of [Ehviewer_CN_SXJ](https://github.com/x
 
 Download the latest unsigned HAP from [GitHub Releases](https://github.com/suibianqwe/Ehviewer_OHOS/releases). It can be installed with tools such as [Auto Installer](https://github.com/likuai2010/auto-installer).
 
-- Current version `0.7.8`
-- Package [`EhViewer_OHOS_0.7.8.hap`](https://github.com/suibianqwe/Ehviewer_OHOS/releases/download/v0.7.8/EhViewer_OHOS_0.7.8.hap)
+- Current version `0.7.9`
+- Package [`EhViewer_OHOS_0.7.9.hap`](https://github.com/suibianqwe/Ehviewer_OHOS/releases/download/v0.7.9/EhViewer_OHOS_0.7.9.hap)
 - Target API: `26.0.0`
 - Compatible API: `6.0.0(20)`
 
@@ -37,6 +37,16 @@ See the [complete English user guide](docs/USER_GUIDE_EN.md) for first launch, l
 - Wide screens: resizable split panes with independent routes and focus-aware Back behavior.
 - Migration: JSON/Android database import, legacy EhViewer download recovery, and selectable Wi-Fi Direct transfer of reading progress, app settings, login cookies, bookmarks, favorites, blocklists, download metadata, and images. Local `igneous` is never exported or overwritten by incoming data.
 - Personalization and network: multiple languages/themes, translated tags, filters, privacy controls, HTTP/SOCKS5 proxy, DoH, hosts, SNI fronting, direct-connect detection, and diagnostics.
+
+## 0.7.9 updates
+
+- Pinch across two images in continuous reading to zoom the whole strip. Pages pan horizontally together.
+- In paged reading, images coast after release. A turn requires part of the adjacent page to be visible at release and depends on distance or horizontal speed. Swipe left to enter at the left edge and right to enter at the right edge. The slider follows the reading direction.
+- Downloads supports page navigation, a pinned page bar, and selecting either one page or all filtered results. Large lists, cover preloading, and manual sorting have been optimized.
+- Downloads now saves covers and gallery details for offline access, including available tags and file sizes. Image copying and saving from the reader now run asynchronously.
+- JSON backups and Wi-Fi Direct include page bookmarks, page favorites, notes, and manual download order. WebDAV page mark sync is optional under Settings → Downloads.
+- ZIP export now verifies asynchronous copies and reports incomplete files. WebDAV mirroring now detects updated covers and metadata even when their file sizes are unchanged.
+- Fixed flashes on preloaded pages, unintended page turns after volume key presses, incorrect original image links causing 404 errors, and a possible comments crash when switching galleries in split view.
 
 ## 0.7.8 updates
 

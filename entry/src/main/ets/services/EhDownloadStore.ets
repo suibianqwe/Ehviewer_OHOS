@@ -408,6 +408,11 @@ export class EhDownloadStore {
         incoming.downloaded = local.downloaded;
         incoming.total = local.total > 0 ? local.total : incoming.total;
         incoming.archiveUri = local.archiveUri;
+        if (local.fileSize > 0) incoming.fileSize = local.fileSize;
+        if (!incoming.detailSize) incoming.detailSize = local.detailSize;
+        if (!incoming.detailLanguage) incoming.detailLanguage = local.detailLanguage;
+        if (!incoming.detailTags || incoming.detailTags.length === 0) incoming.detailTags = local.detailTags;
+        if (!incoming.thumb) incoming.thumb = local.thumb;
         this.items[index] = incoming;
         changed++;
       }
@@ -420,6 +425,22 @@ export class EhDownloadStore {
       this.notifyChanged();
     }
     return changed;
+  }
+
+  importBackupDownloads(items: DownloadInfo[]): number {
+    const incoming: DownloadInfo[] = [];
+    for (const raw of items) {
+      if (!raw || !Number.isSafeInteger(raw.gid) || raw.gid <= 0 ||
+        typeof raw.token !== 'string' || !raw.token) continue;
+      const item = storedToDownloadInfo(raw as StoredDownloadInfo);
+      item.archiveUri = '';
+      item.speed = 0;
+      item.remaining = 0;
+      item.updateSourceGid = undefined;
+      incoming.push(item);
+    }
+    // Merge once and preserve local files, progress and running tasks on this device.
+    return this.mergeSyncItems(incoming.reverse());
   }
 
   setState(gid: number, state: DownloadState): void {

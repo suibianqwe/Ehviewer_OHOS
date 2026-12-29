@@ -13,7 +13,7 @@ test('page marks serialize toggles, persist a shared note and keep each page ind
   const table = { bad: '{' }, removed = [];
   const prefs = { getAll: async () => table, put: async (k,v) => table[k] = v,
     delete: async k => delete table[k], flush: async () => {} };
-  const env = { preferences: { getPreferences: async () => prefs }, fs: { unlink: async path => removed.push(path) },
+  const env = { ehSettingsStore: { getValue: () => 'Off' }, syncTombstoneStore: { ensureLoaded: async () => {}, recordClear() {}, recordDeletion() {} }, preferences: { getPreferences: async () => prefs }, fs: { unlink: async path => removed.push(path) },
     AppStorage: { get: () => 0, setOrCreate: () => {} } };
   const create = () => service('PageMarkStore', env, 'pageMarks');
   const a = create(), ctx = { filesDir: '/app' }, first = { gid: 14, index: 0, pages: 40, title: 'Test', token: 'local' };

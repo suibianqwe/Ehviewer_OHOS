@@ -1764,7 +1764,7 @@ export function zhText(text: string): string {
     case 'Bypass SNI blocking using built-in host fronting': return '使用内置 hosts 绕过 SNI 封锁';
     case 'Use direct connection when the selected site responds within 5s': return '所选站点 5 秒内可直连时不使用 hosts 和域名前置';
     case 'Export data': return '导出数据';
-    case 'Save settings, login cookies, gallery and search history, reading progress, favorites, downloads, browsing positions, filters and comment blacklist without igneous to a JSON file':
+    case 'Save settings, login cookies, gallery and search history, reading progress, favorites, page marks, notes, download records, manual order, browsing positions, filters, remote storage profiles and comment blacklist without igneous to a JSON file': return '将设置、登录信息（不含 igneous）、历史和进度、收藏和书签、页面标记和备注、下载记录和排序、浏览位置、过滤规则、远程存储配置及评论黑名单保存为 JSON。请妥善保管凭据';
       return '将设置、登录 Cookie、画廊和搜索历史、阅读进度、收藏、下载、浏览位置、过滤规则和评论黑名单保存为 JSON 文件（不含 igneous）';
     case 'Import data': return '导入数据';
     case 'Restore settings and local data from a supported backup file': return '从支持的备份文件恢复设置和本地数据';
@@ -1793,12 +1793,12 @@ export function zhText(text: string): string {
     case 'Portable preferences, reader presets, service configurations, and login cookies excluding igneous':
       return '可迁移的应用偏好、阅读预设、服务配置和登录 Cookie（不含 igneous）';
     case 'Search bookmarks': return '搜索书签';
-    case 'Saved quick searches and their search options': return '已保存的快捷搜索及搜索条件';
+    case 'Saved searches, page bookmarks and notes': return '已保存的快捷搜索、单页书签和备注';
     case 'Local favorites': return '本地收藏';
-    case 'Locally saved gallery information': return '保存在本机的画廊信息';
+    case 'Local galleries, page favorites and notes': return '本地收藏的画廊、页面收藏和备注';
     case 'Download records': return '下载记录';
     case 'Downloads and images': return '下载记录和图片';
-    case 'Transfer download records and all downloaded image files': return '传输下载记录及全部已下载图片文件';
+    case 'Download records, manual order, covers and downloaded images': return '下载记录、手动排序、封面和已下载的图片';
     case 'Download labels and gallery records; image files are not transferred': return '下载标签和画廊记录；不传输图片文件';
     case 'Server address': return '服务器地址';
     case 'The default gateway is filled automatically. You can also enter the sender IPv4 address.':
