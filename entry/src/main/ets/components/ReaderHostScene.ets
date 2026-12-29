@@ -78,7 +78,7 @@ export struct ReaderSessionScene {
   private readerImageWindowOwner: number = readerImageRequestControl.createOwner();
   private readerVisiblePageIndexes: number[] = [];
   private downloadedImageSizes: Map<string, Promise<ReaderSourceImageSize>> = new Map();
-  private validatedReaderImagePaths: Set<string> = new Set();
+  private validatedReaderImagePaths: Set<string> | undefined = new Set();
 
   aboutToAppear(): void {
     this.readerSceneActive = true;
@@ -119,7 +119,9 @@ export struct ReaderSessionScene {
     this.readerPageLoadRequests.clear();
     this.readerImageRecoveryRequests.clear();
     this.downloadedImageSizes.clear();
-    this.validatedReaderImagePaths.clear();
+    if (this.validatedReaderImagePaths !== undefined) {
+      this.validatedReaderImagePaths.clear();
+    }
     this.readerPreviewPageSize = session.previewSize ?? 0;
     this.readerTranslationLoads = [];
     this.readerTranslationLoadPriorities.clear();
@@ -283,7 +285,8 @@ export struct ReaderSessionScene {
       if (context !== undefined) {
         const cachedPath = readerImageCache.getCachedPath(context, next.imageUrl,
           readerPageImageCacheKey(next, false));
-        if (cachedPath.length > 0 && this.validatedReaderImagePaths.has(cachedPath)) {
+        if (cachedPath.length > 0 && this.validatedReaderImagePaths !== undefined &&
+          this.validatedReaderImagePaths.has(cachedPath)) {
           next.cachedImagePath = cachedPath;
         }
       }
@@ -312,7 +315,8 @@ export struct ReaderSessionScene {
       const context = this.readerContext();
       if (context !== undefined) {
         const localPath = ehDownloadFileStore.findPageImage(context, this.detail, preview.index);
-        if (localPath.length > 0 && this.validatedReaderImagePaths.has(localPath)) {
+        if (localPath.length > 0 && this.validatedReaderImagePaths !== undefined &&
+          this.validatedReaderImagePaths.has(localPath)) {
           readyPage = {
             pageUrl: preview.pageUrl,
             imageUrl: '',
@@ -536,7 +540,8 @@ export struct ReaderSessionScene {
   }
 
   private applyCachedReaderPage(index: number, cachedPage: GalleryPage, fallbackPageUrl: string): void {
-    if (cachedPage.cachedImagePath !== undefined && cachedPage.cachedImagePath.length > 0) {
+    if (this.validatedReaderImagePaths !== undefined && cachedPage.cachedImagePath !== undefined &&
+      cachedPage.cachedImagePath.length > 0) {
       this.validatedReaderImagePaths.add(cachedPage.cachedImagePath);
     }
     galleryPageCache.put(cachedPage.pageUrl.length > 0 ? cachedPage.pageUrl : fallbackPageUrl, cachedPage);
@@ -564,7 +569,9 @@ export struct ReaderSessionScene {
       this.detailRequestUrl) || !this.readerSceneActive || this.detail.gid !== galleryId) {
       return false;
     }
-    this.validatedReaderImagePaths.add(path);
+    if (this.validatedReaderImagePaths !== undefined) {
+      this.validatedReaderImagePaths.add(path);
+    }
     // Imported books have no useful preview dimensions. Decide the local spread
     // from headers before publishing pixels, rather than rendering a single page
     // and replacing its Image subtree once onComplete discovers the second page.
@@ -690,7 +697,7 @@ export struct ReaderSessionScene {
   }
 
   private applyCloudPage(index: number, page: GalleryPage, path: string): boolean {
-    if (path.length > 0) {
+    if (this.validatedReaderImagePaths !== undefined && path.length > 0) {
       this.validatedReaderImagePaths.add(path);
     }
     const applied: GalleryPage = {
