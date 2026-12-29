@@ -1,3 +1,4 @@
+import { downloadPaginationTextZh } from '../services/DownloadPaginationSupport';
 import { pageMarkText } from './PageMarkText';
 import { galleryRequestStatusZh } from './GalleryRequestStatusText';
 import { i18n } from '@kit.LocalizationKit';
@@ -741,6 +742,8 @@ export function uiPageText(prefix: string, page: number): string {
 }
 
 export function zhText(text: string): string {
+  const paginationText = downloadPaginationTextZh(text);
+  if (paginationText.length > 0) return paginationText;
   const favoriteSlotMatch = /^Favorites\s+(\d+)$/.exec(text);
   if (favoriteSlotMatch !== null) {
     return '收藏夹 ' + favoriteSlotMatch[1];
@@ -1692,7 +1695,6 @@ export function zhText(text: string): string {
     case 'Number of images downloaded at the same time': return '同时下载的图片数量';
     case 'Preload image': return '预加载图片';
     case 'Number of following reader images loaded in advance': return '提前加载的后续阅读器图片数量';
-    case 'Download list pagination': return '下载列表分页';
     case 'Paginate large download lists': return '大型下载列表分页显示';
     case 'Image resolution': return '图片分辨率';
     case 'Requested E-Hentai image size': return '请求的 E-Hentai 图片尺寸';

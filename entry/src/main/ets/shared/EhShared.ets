@@ -1378,7 +1378,8 @@ export function settingsRowsForPanel(panel: SettingsPanel, themeName: string, en
     const downloadLocationOptions: string[] = remoteStorageProfileStore.profileForPurpose(
       REMOTE_STORAGE_PURPOSE_DOWNLOADS) !== null ? ['App files', 'Downloads', 'Remote server'] :
       ['App files', 'Downloads'];
-    return [
+    const paginationEnabled = settingEntryValue(entries, 'download_list_pagination', 'On') !== 'Off';
+    const rows: SettingsRowItem[] = [
       optionSettingsRow('download_location', 'Download location',
         'App files, public Downloads, or a configured remote storage server',
         entries, downloadLocationOptions),
@@ -1389,7 +1390,17 @@ export function settingsRowsForPanel(panel: SettingsPanel, themeName: string, en
         entries, ['1', '2', '3', '4', '5', '8', '10']),
       optionSettingsRow('preload_image', 'Preload image', 'Number of following reader images loaded in advance',
         entries, ['0', '3', '5', '10', '20']),
-      optionSettingsRow('download_list_pagination', 'Download list pagination', 'Paginate large download lists', entries, ON_OFF_OPTIONS),
+      optionSettingsRow('download_list_pagination', 'Download list pagination', 'Paginate large download lists', entries, ON_OFF_OPTIONS)
+    ];
+    if (paginationEnabled) {
+      rows.push(
+        optionSettingsRow('download_list_page_size', 'Galleries per page', 'Number of downloaded galleries shown per page',
+          entries, ['25', '50', '100', '200']),
+        optionSettingsRow('download_list_pagination_pinned', 'Pin pagination bar',
+          'Keep download pagination controls visible at the bottom', entries, ON_OFF_OPTIONS)
+      );
+    }
+    rows.push(
       optionSettingsRow('image_size', 'Image resolution', 'Requested E-Hentai image size', entries,
         ['Auto', '780x', '1280x', '1600x', '2400x', 'Original']),
       optionSettingsRow('download_origin_image', 'Download original image', 'Prefer original files when available', entries, ON_OFF_OPTIONS),
@@ -1399,7 +1410,8 @@ export function settingsRowsForPanel(panel: SettingsPanel, themeName: string, en
       staticSettingsRow('clean_redundancy', 'Clean redundancy',
         'Delete downloaded gallery folders that are no longer in the download list',
         downloadRedundancyText, 'action')
-    ];
+    );
+    return rows;
   }
 
   if (panel === SettingsPanel.Privacy) {
@@ -2115,6 +2127,13 @@ function thumbnailDecodeCacheKey(url: string, galleryGid: number = 0): string {
 export function acquireThumbnailImage(url: string, galleryGid: number = 0): GalleryThumbnailLease {
   const key = thumbnailDecodeCacheKey(url, galleryGid);
   return galleryThumbnailDecodeCache.acquire(key, () => loadThumbnailPath(url, galleryGid));
+}
+
+export function prefetchThumbnailImage(url: string, _galleryGid: number = 0): void {
+  if (url.length === 0) {
+    return;
+  }
+  galleryThumbnailDecodeCache.prefetch(url, () => loadThumbnailPath(url));
 }
 
 // Prefetch includes asynchronous decoding, deduplicated before any disk lookup.

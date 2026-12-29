@@ -75,6 +75,7 @@ export interface GalleryUrlMatch {
 @Component
 export struct FloatingActionDock {
   @Prop side: string = FLOATING_ACTION_SIDE_RIGHT;
+  @Prop bottomOffset: number = 0;
   @BuilderParam content: () => void = this.EmptyContent;
 
   @Builder
@@ -95,7 +96,7 @@ export struct FloatingActionDock {
     }
     .width('100%')
     .height('100%')
-    .padding({ left: 16, right: 16, bottom: 24 })
+    .padding({ left: 16, right: 16, bottom: 24 + this.bottomOffset })
     .hitTestBehavior(HitTestMode.Transparent)
   }
 }

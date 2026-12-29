@@ -5,6 +5,8 @@ import { ehHistoryStore } from '../services/EhHistoryStore';
 import { GALLERY_STATUS_REVISION_KEY, galleryStatusStore } from '../services/GalleryStatusStore';
 import { galleryRatingColor } from '../services/GalleryRatingSupport';
 import { remoteStorageDownloadDeletionService } from '../services/RemoteStorageDownloadDeletionService';
+import { REMOTE_STORAGE_REVISION_KEY, remoteStorageProfileStore } from '../services/RemoteStorageProfiles';
+import { cloudGalleryPageService } from '../services/CloudGalleryPageService';
 import { ehTagTranslationStore } from '../services/EhTagTranslationStore';
 import {
   acquireThumbnailImage,
@@ -968,14 +970,28 @@ export struct GalleryThumbCard {
 struct GalleryStatusBadges {
   @Prop gallery: GalleryInfo = createEmptyGallery();
   @StorageProp(GALLERY_STATUS_REVISION_KEY) statusRevision: number = 0;
+  @StorageProp(REMOTE_STORAGE_REVISION_KEY) remoteStorageRevision: number = 0;
   @StorageProp(LANGUAGE_REVISION_KEY) languageRevision: number = 0;
+  @State private profilesLoaded: boolean = remoteStorageProfileStore.isLoaded();
+
+  aboutToAppear(): void {
+    if (!this.profilesLoaded) {
+      const context = getAbilityContext();
+      if (context !== undefined) {
+        remoteStorageProfileStore.ensureLoaded(context).then(() => {
+          this.profilesLoaded = true;
+        }).catch(() => {});
+      }
+    }
+  }
 
   private hasDownload(): boolean {
     return this.statusRevision >= 0 && galleryStatusStore.hasDownload(this.gallery.gid);
   }
 
   private isCloudOnly(): boolean {
-    if (this.statusRevision < 0 || !this.hasDownload()) {
+    if (this.statusRevision < 0 || this.remoteStorageRevision < 0 || !this.profilesLoaded || !this.hasDownload() ||
+      !cloudGalleryPageService.hasDownloadsProfile()) {
       return false;
     }
     const context = getAbilityContext();

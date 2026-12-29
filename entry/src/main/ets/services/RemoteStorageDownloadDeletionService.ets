@@ -251,25 +251,33 @@ export class RemoteStorageDownloadDeletionService {
     return uploaded.ok;
   }
 
-  private directoryCache: string[] = [];
+  private directoryByGid: Map<number, string> = new Map();
   private directoryCacheAt: number = 0;
 
   private findLocalDirectoryName(context: common.UIAbilityContext, gid: number): string {
     if (Date.now() - this.directoryCacheAt > 2000) {
+      const next: Map<number, string> = new Map();
       try {
-        this.directoryCache = fs.listFileSync(ehDownloadFileStore.appDownloadRoot(context));
+        const names = fs.listFileSync(ehDownloadFileStore.appDownloadRoot(context));
+        for (let i = 0; i < names.length; i++) {
+          const dash = names[i].indexOf('-');
+          if (dash > 0) {
+            const prefix = names[i].substring(0, dash);
+            if (!/^\d+$/.test(prefix)) {
+              continue;
+            }
+            const parsedGid = Number.parseInt(prefix, 10);
+            if (Number.isSafeInteger(parsedGid) && parsedGid > 0 && !next.has(parsedGid)) {
+              next.set(parsedGid, names[i]);
+            }
+          }
+        }
       } catch (error) {
-        this.directoryCache = [];
       }
+      this.directoryByGid = next;
       this.directoryCacheAt = Date.now();
     }
-    const prefix = gid.toString() + '-';
-    for (let i = 0; i < this.directoryCache.length; i++) {
-      if (this.directoryCache[i].indexOf(prefix) === 0) {
-        return this.directoryCache[i];
-      }
-    }
-    return '';
+    return this.directoryByGid.get(gid) ?? '';
   }
 
   invalidateDirectoryCache(): void {

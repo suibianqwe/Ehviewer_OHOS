@@ -169,6 +169,10 @@ export class RemoteStorageProfileStore {
     this.loaded = true;
   }
 
+  isLoaded(): boolean {
+    return this.loaded;
+  }
+
   getProfiles(): RemoteStorageProfile[] {
     return cloneRemoteStorageProfiles(this.items);
   }
